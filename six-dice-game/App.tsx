@@ -12,6 +12,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { usePlayerStore } from './src/store/playerStore';
 import { useGameStore } from './src/store/gameStore';
+import { adManager } from './src/ads/adManager';
 import HomeScreen, { AppScreen } from './src/screens/HomeScreen';
 import GameScreen from './src/screens/GameScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
@@ -42,6 +43,7 @@ export default function App() {
     (async () => {
       const player = await initializePlayer();
       await initializeGame(player?.soundEnabled, player?.hapticEnabled);
+      adManager.initialize();
     })();
   }, [initializePlayer, initializeGame]);
 

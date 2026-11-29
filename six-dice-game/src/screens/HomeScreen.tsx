@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,9 @@ import { Colors } from '../constants/colors';
 import { DICE_FACE_BY_NUMBER } from '../constants/diceFaces';
 import { usePlayerStore } from '../store/playerStore';
 import { useGameStore } from '../store/gameStore';
+import { adManager } from '../ads/adManager';
 import Icon3D from '../components/Icon3D';
+import AdBanner from '../components/AdBanner';
 
 export type AppScreen = 'home' | 'game' | 'profile' | 'history' | 'rewards';
 
@@ -27,12 +29,15 @@ interface HomeScreenProps {
 }
 
 const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
-  const { player, walletBalance } = usePlayerStore();
+  const { player, walletBalance, refillWallet } = usePlayerStore();
   const { hapticEnabled } = useGameStore();
 
+  const [isLoadingRewardAd, setIsLoadingRewardAd] = useState(false);
+  const [rewardNotice, setRewardNotice] = useState<string | null>(null);
   const playPulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
+    adManager.preloadRewarded();
     const pulseLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(playPulse, {
@@ -56,7 +61,39 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
     if (hapticEnabled && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
+    if (screen === 'game') {
+      adManager.showGameStartInterstitial(() => onNavigate('game'));
+      return;
+    }
     onNavigate(screen);
+  };
+
+  const showNotice = (msg: string) => {
+    setRewardNotice(msg);
+    setTimeout(() => {
+      setRewardNotice((prev) => (prev === msg ? null : prev));
+    }, 2600);
+  };
+
+  const handleWatchVideoForCoins = async () => {
+    if (isLoadingRewardAd) return;
+    if (hapticEnabled && Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    }
+
+    setIsLoadingRewardAd(true);
+    const earned = await adManager.showRewardedSpinAd();
+    setIsLoadingRewardAd(false);
+
+    if (earned) {
+      await refillWallet(100);
+      if (hapticEnabled && Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+      showNotice('🎉 +₹100 coins added to your wallet!');
+    } else {
+      showNotice('Watch the full video ad to earn +₹100');
+    }
   };
 
   return (
@@ -70,6 +107,9 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
         resizeMode="cover"
       >
         <SafeAreaView style={styles.safeArea}>
+          {/* Top Banner Ad */}
+          <AdBanner style={{ marginBottom: 4 }} />
+
           {/* Top Bar: Wallet Pill (Left) + Profile & Free Coins Stack (Right) */}
           <View style={styles.topBar}>
             <View style={styles.walletPill}>
@@ -115,6 +155,32 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
                   <Text style={styles.freeCoinsText}>FREE COINS</Text>
                 </LinearGradient>
               </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleWatchVideoForCoins}
+                disabled={isLoadingRewardAd}
+                activeOpacity={0.85}
+                style={[styles.videoCoinsLip, isLoadingRewardAd && { opacity: 0.7 }]}
+              >
+                <LinearGradient
+                  colors={['#10B981', '#059669']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.videoCoinsBtn}
+                >
+                  <Text style={styles.freeCoinsEmoji}>🎬</Text>
+                  <Text style={styles.videoCoinsText}>
+                    {isLoadingRewardAd ? 'LOADING...' : '+100'}
+                  </Text>
+                  {!isLoadingRewardAd && <Text style={styles.freeCoinsEmoji}>🪙</Text>}
+                </LinearGradient>
+              </TouchableOpacity>
+
+              {rewardNotice && (
+                <View style={styles.noticePill}>
+                  <Text style={styles.noticeText}>{rewardNotice}</Text>
+                </View>
+              )}
             </View>
           </View>
 
@@ -124,11 +190,19 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
           {/* Bottom Brand Title, Highlights & PLAY NOW CTA */}
           <View style={styles.bottomSection}>
             <View style={styles.brandBlock}>
-              <View style={styles.brandTitleRow}>
-                <Text style={styles.brandWhite}>GOOD</Text>
-                <Text style={styles.brandGold}>GUDI</Text>
+              <View style={styles.titleStack}>
+                {/* 3D Extruded Back Layer */}
+                <View style={styles.brandTitleBack} pointerEvents="none">
+                  <Text style={styles.brandExtrude}>GoodGudi</Text>
+                </View>
+                {/* Front Glossy Ivory + Gold Layer */}
+                <View style={styles.brandTitleRow}>
+                  <Text style={styles.brandWhite}>Good</Text>
+                  <Text style={styles.brandGold}>Gudi</Text>
+                </View>
               </View>
-              <Text style={styles.tagline}>FESTIVAL SIX-DICE BOARD</Text>
+
+
             </View>
 
             <View style={styles.highlightsRow}>
@@ -277,6 +351,48 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.6,
   },
+  videoCoinsLip: {
+    borderRadius: 14,
+    backgroundColor: '#064E3B',
+    paddingBottom: 2.5,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.4,
+    shadowRadius: 6,
+    elevation: 6,
+  },
+  videoCoinsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 13,
+    borderWidth: 1.2,
+    borderColor: '#A7F3D0',
+  },
+  videoCoinsText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  noticePill: {
+    backgroundColor: 'rgba(25, 11, 40, 0.92)',
+    borderWidth: 1,
+    borderColor: Colors.gold,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    maxWidth: 210,
+  },
+  noticeText: {
+    color: Colors.goldBright,
+    fontSize: 10,
+    fontFamily: 'Outfit_600SemiBold',
+    textAlign: 'right',
+  },
   boardClearSpace: {
     flex: 1,
   },
@@ -285,37 +401,65 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     alignItems: 'center',
+    gap: 6,
+  },
+  titleStack: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandTitleBack: {
+    position: 'absolute',
+    top: 3.5,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  brandExtrude: {
+    color: '#3B150E',
+    fontSize: 42,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '900',
+    letterSpacing: 1.4,
+    textShadowColor: 'rgba(0, 0, 0, 0.9)',
+    textShadowOffset: { width: 0, height: 4 },
+    textShadowRadius: 10,
   },
   brandTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   brandWhite: {
-    color: Colors.textPrimary,
-    fontSize: 34,
+    color: '#FFFBEB',
+    fontSize: 42,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '800',
-    letterSpacing: 2.5,
-    textShadowColor: 'rgba(0,0,0,0.85)',
-    textShadowOffset: { width: 0, height: 3 },
-    textShadowRadius: 8,
+    fontWeight: '900',
+    letterSpacing: 1.4,
+    textShadowColor: 'rgba(250, 204, 21, 0.35)',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 12,
   },
   brandGold: {
-    color: Colors.gold,
-    fontSize: 34,
+    color: Colors.goldBright,
+    fontSize: 42,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '800',
-    letterSpacing: 2.5,
-    textShadowColor: 'rgba(0,0,0,0.85)',
-    textShadowOffset: { width: 0, height: 3 },
-    textShadowRadius: 8,
+    fontWeight: '900',
+    letterSpacing: 1.4,
+    textShadowColor: 'rgba(234, 88, 12, 0.7)',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 12,
+  },
+  taglinePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.42)',
   },
   tagline: {
     color: '#FDE68A',
-    fontSize: 11,
+    fontSize: 11.5,
     fontFamily: 'Outfit_600SemiBold',
-    letterSpacing: 2,
-    marginTop: -2,
+    letterSpacing: 1.2,
   },
   highlightsRow: {
     flexDirection: 'row',

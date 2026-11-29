@@ -22,19 +22,19 @@ if (typeof document === 'undefined') {
 // 6 Dice Table Layout: Initial & Random Non-Overlapping Table Scatter Generator
 // ─────────────────────────────────────────────────────────────────────────────
 const INITIAL_DICE_POSITIONS: [number, number, number][] = [
-  [-1.25, 0.58, 0],
-  [0.0, 0.58, 0],
-  [1.25, 0.58, 0],
-  [-1.25, -0.58, 0],
-  [0.0, -0.58, 0],
-  [1.25, -0.58, 0],
+  [-1.25, 0.50, 0],
+  [0.0, 0.50, 0],
+  [1.25, 0.50, 0],
+  [-1.25, -0.50, 0],
+  [0.0, -0.50, 0],
+  [1.25, -0.50, 0],
 ];
 
 function generateRandomTablePositions(count: number = 6): [number, number, number][] {
   const minDist = 0.94;
   const minDistSq = minDist * minDist;
   const maxX = 1.36;
-  const maxY = 0.82;
+  const maxY = 0.68;
 
   // Shuffle the 6 spacious table sectors so dice scatter differently every round
   const sectors = [...INITIAL_DICE_POSITIONS];
@@ -210,6 +210,7 @@ const DiceGrid: React.FC = () => {
   onDiceLandedRef.current = onDiceLanded;
 
   const mountedRef = useRef(true);
+  const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.OrthographicCamera | null>(null);
@@ -399,8 +400,9 @@ const DiceGrid: React.FC = () => {
     const scene = new THREE.Scene();
     sceneRef.current = scene;
 
-    const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight;
-    const frustumSize = 4;
+    glRef.current = gl;
+    const aspect = gl.drawingBufferWidth / Math.max(1, gl.drawingBufferHeight);
+    const frustumSize = Math.max(2.6, 4.0 / aspect);
     // Front-on camera alignment: user sees 100% only the result settled face directly
     const camera = new THREE.OrthographicCamera(
       (-frustumSize * aspect) / 2,
@@ -764,8 +766,33 @@ const DiceGrid: React.FC = () => {
     };
   }, []);
 
+  const handleContainerLayout = useCallback(
+    (e: { nativeEvent: { layout: { width: number; height: number } } }) => {
+      const { width, height } = e.nativeEvent.layout;
+      if (width <= 0 || height <= 0) return;
+
+      const camera = cameraRef.current;
+      const renderer = rendererRef.current;
+      const gl = glRef.current;
+      const aspect = width / height;
+      const frustumSize = Math.max(2.6, 4.0 / aspect);
+
+      if (camera) {
+        camera.left = (-frustumSize * aspect) / 2;
+        camera.right = (frustumSize * aspect) / 2;
+        camera.top = frustumSize / 2;
+        camera.bottom = -frustumSize / 2;
+        camera.updateProjectionMatrix();
+      }
+      if (renderer && gl) {
+        renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
+      }
+    },
+    []
+  );
+
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onLayout={handleContainerLayout}>
       <GLView style={StyleSheet.absoluteFill} onContextCreate={onContextCreate} />
     </View>
   );

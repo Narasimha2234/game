@@ -6,7 +6,12 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#080B18",
+    "backgroundColor": "#190B28",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#190B28"
+    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.goodgudi.game",
@@ -17,7 +22,7 @@
     "android": {
       "package": "com.goodgudi.game",
       "adaptiveIcon": {
-        "backgroundColor": "#080B18",
+        "backgroundColor": "#190B28",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -28,7 +33,14 @@
       "expo-asset",
       "expo-font",
       "expo-status-bar",
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
+        }
+      ]
     ]
   }
 }

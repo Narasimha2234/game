@@ -19,6 +19,7 @@ import BettingControlPanel from '../components/BettingControlPanel';
 import RollButton from '../components/RollButton';
 import ParticleField from '../components/ParticleField';
 import CoinFlightOverlay from '../components/CoinFlightOverlay';
+import AdBanner from '../components/AdBanner';
 import { useGameStore } from '../store/gameStore';
 import { usePlayerStore } from '../store/playerStore';
 import { useCoinAnimationStore } from '../store/coinAnimationStore';
@@ -138,6 +139,9 @@ export default function GameScreen({ onBack }: GameScreenProps) {
 
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.viewportContainer}>
+          {/* Top Banner Ad */}
+          <AdBanner style={{ marginBottom: 2 }} />
+
           {/* 1. Carved Toy-Wood Header HUD */}
           <Header onBack={onBack} />
 

@@ -21,6 +21,7 @@ import { Colors } from '../constants/colors';
 import { DICE_FACE_BY_NUMBER, LOGO_DIE_ASSET } from '../constants/diceFaces';
 import Icon3D, { Icon3DVariant } from '../components/Icon3D';
 import BackButton3D from '../components/BackButton3D';
+import AdBanner from '../components/AdBanner';
 
 type FilterType = 'all' | 'bet_win' | 'game_play' | 'refill';
 
@@ -281,6 +282,9 @@ const HistoryScreen: React.FC<HistoryScreenProps> = ({ onBack }) => {
       />
 
       <SafeAreaView style={styles.safeArea}>
+        {/* Top Banner Ad */}
+        <AdBanner style={{ marginBottom: 2 }} />
+
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>

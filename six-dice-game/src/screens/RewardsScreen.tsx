@@ -30,9 +30,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BackButton3D from '../components/BackButton3D';
 import Icon3D from '../components/Icon3D';
+import AdBanner from '../components/AdBanner';
 import { DICE_FACE_BY_NUMBER } from '../constants/diceFaces';
 import { useGameStore } from '../store/gameStore';
 import { usePlayerStore } from '../store/playerStore';
+import { adManager } from '../ads/adManager';
 
 interface RewardsScreenProps {
   onBack: () => void;
@@ -105,18 +107,35 @@ const RewardsScreen: React.FC<RewardsScreenProps> = ({ onBack }) => {
   });
 
   const [spinning, setSpinning] = React.useState(false);
+  const [loadingAd, setLoadingAd] = React.useState(false);
   const [win, setWin] = React.useState(0);
-  const [message, setMessage] = React.useState('Feeling lucky? Hit SPIN.');
+  const [message, setMessage] = React.useState('Watch an ad & hit SPIN to win!');
 
-  const spin = () => {
-    if (round.current.active) return;
+  React.useEffect(() => {
+    adManager.preloadRewarded();
+  }, []);
+
+  const spin = async () => {
+    if (round.current.active || loadingAd) return;
+
+    if (hapticEnabled && Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    }
+
+    setLoadingAd(true);
+    setMessage('Loading reward ad…');
+    const earned = await adManager.showRewardedSpinAd();
+    setLoadingAd(false);
+
+    if (!earned) {
+      setMessage('Watch the full ad to unlock a free spin!');
+      return;
+    }
+
     round.current = { ...round.current, active: true, stopped: 0 };
     setSpinning(true);
     setWin(0);
     setMessage('Spinning…');
-    if (hapticEnabled && Platform.OS !== 'web') {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    }
     reels.forEach((ref, k) => {
       ref.current?.next({ count: 24 + Math.floor(Math.random() * 16) + k * 6 });
     });
@@ -211,13 +230,16 @@ const RewardsScreen: React.FC<RewardsScreenProps> = ({ onBack }) => {
           <SwapText text={message} />
           <View style={[styles.row, { alignSelf: 'stretch', gap: 10 }]}>
             <Meter label="WALLET" value={walletBalance} prefix="₹" />
-            <SpinButton onPress={spin} disabled={spinning} />
+            <SpinButton onPress={spin} disabled={spinning || loadingAd} />
             <Meter label="WON" value={win} prefix="+₹" />
           </View>
         </View>
 
         <Paytable width={cabW} />
       </View>
+
+      {/* Bottom Banner Ad */}
+      <AdBanner style={{ marginTop: 6 }} />
     </View>
   );
 };

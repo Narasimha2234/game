@@ -16,6 +16,7 @@ import { Colors } from '../constants/colors';
 import { DICE_FACE_BY_NUMBER } from '../constants/diceFaces';
 import Icon3D from '../components/Icon3D';
 import BackButton3D from '../components/BackButton3D';
+import AdBanner from '../components/AdBanner';
 
 const HERO_HEIGHT = 172;
 
@@ -65,71 +66,15 @@ const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onOpenHistory }) 
       />
 
       <SafeAreaView style={styles.safeArea}>
+        {/* Top Banner Ad */}
+        <AdBanner style={{ marginBottom: 2 }} />
+
         {/* Top Navigation Row */}
         {onBack && (
           <View style={styles.navBar}>
             <BackButton3D onPress={onBack} label="Home" />
           </View>
         )}
-
-        {/* Parallax Hero Profile Header */}
-        <Animated.View
-          style={[
-            styles.heroParallaxWrap,
-            {
-              opacity: heroOpacity,
-              transform: [{ translateY: heroTranslateY }, { scale: heroScale }],
-            },
-          ]}
-        >
-          <View style={styles.heroLip}>
-            <LinearGradient colors={Colors.gradientWood} style={styles.heroCard}>
-              <View style={styles.topGloss} />
-              <View style={styles.heroGlow} pointerEvents="none" />
-
-              <Icon3D
-                imageSource={DICE_FACE_BY_NUMBER[6]}
-                size={68}
-                variant="gold"
-              />
-
-              {isEditingName ? (
-                <View style={styles.nameEditRow}>
-                  <TextInput
-                    style={styles.nameInput}
-                    value={nameInput}
-                    onChangeText={setNameInput}
-                    maxLength={20}
-                    autoFocus
-                    placeholder="Player name"
-                    placeholderTextColor={Colors.textMuted}
-                  />
-                  <TouchableOpacity style={styles.saveNameBtn} onPress={handleSaveName}>
-                    <Text style={styles.saveNameText}>Save</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <TouchableOpacity
-                  onPress={() => {
-                    setNameInput(player?.name || 'Player');
-                    setIsEditingName(true);
-                  }}
-                  style={styles.nameRow}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.playerName} numberOfLines={1}>
-                    {player?.name || 'Player'}
-                  </Text>
-                  <View style={styles.editPill}>
-                    <Text style={styles.editBadge}>✎ Edit</Text>
-                  </View>
-                </TouchableOpacity>
-              )}
-
-              <Text style={styles.heroSubtitle}>Goodgudi Player</Text>
-            </LinearGradient>
-          </View>
-        </Animated.View>
 
         <Animated.ScrollView
           contentContainerStyle={styles.content}
@@ -140,6 +85,64 @@ const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onOpenHistory }) 
             { useNativeDriver: true }
           )}
         >
+          {/* Parallax Hero Profile Header */}
+          <Animated.View
+            style={[
+              styles.heroParallaxWrap,
+              {
+                opacity: heroOpacity,
+                transform: [{ translateY: heroTranslateY }, { scale: heroScale }],
+              },
+            ]}
+          >
+            <View style={styles.heroLip}>
+              <LinearGradient colors={Colors.gradientWood} style={styles.heroCard}>
+                <View style={styles.topGloss} />
+                <View style={styles.heroGlow} pointerEvents="none" />
+
+                <Icon3D
+                  imageSource={DICE_FACE_BY_NUMBER[6]}
+                  size={68}
+                  variant="gold"
+                />
+
+                {isEditingName ? (
+                  <View style={styles.nameEditRow}>
+                    <TextInput
+                      style={styles.nameInput}
+                      value={nameInput}
+                      onChangeText={setNameInput}
+                      maxLength={20}
+                      autoFocus
+                      placeholder="Player name"
+                      placeholderTextColor={Colors.textMuted}
+                    />
+                    <TouchableOpacity style={styles.saveNameBtn} onPress={handleSaveName}>
+                      <Text style={styles.saveNameText}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setNameInput(player?.name || 'Player');
+                      setIsEditingName(true);
+                    }}
+                    style={styles.nameRow}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.playerName} numberOfLines={1}>
+                      {player?.name || 'Player'}
+                    </Text>
+                    <View style={styles.editPill}>
+                      <Text style={styles.editBadge}>✎ Edit</Text>
+                    </View>
+                  </TouchableOpacity>
+                )}
+
+                <Text style={styles.heroSubtitle}>Goodgudi Player</Text>
+              </LinearGradient>
+            </View>
+          </Animated.View>
           {/* Wallet Balance Card */}
           <View style={styles.vaultLip}>
             <LinearGradient colors={Colors.gradientFelt} style={styles.vaultCard}>
@@ -234,11 +237,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_700Bold',
   },
   heroParallaxWrap: {
-    position: 'absolute',
-    top: 96,
-    left: 14,
-    right: 14,
-    zIndex: 1,
+    width: '100%',
   },
   heroLip: {
     borderRadius: 24,
@@ -340,7 +339,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   content: {
-    paddingTop: HERO_HEIGHT + 58,
+    paddingTop: 12,
     paddingHorizontal: 14,
     paddingBottom: 28,
     gap: 14,
