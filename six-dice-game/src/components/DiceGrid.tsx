@@ -1,13 +1,11 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { Asset } from 'expo-asset';
 import { GLView } from 'expo-gl';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
 import * as THREE from 'three';
-import * as ExpoTHREE from 'expo-three';
 import { RoundedBoxGeometry } from 'three-stdlib';
 import { getTargetRotation } from '../game/diceOrientations';
-import { DICE_FACE_ASSETS } from '../constants/diceFaces';
+import { DICE_TEXTURE_BASE64, DICE_TEXTURE_SIZE } from '../constants/diceFaceTextures';
 import { useGameStore } from '../store/gameStore';
 import { useGameAudio } from '../hooks/useGameAudio';
 
@@ -434,36 +432,50 @@ const DiceGrid: React.FC = () => {
     const ambient = new THREE.AmbientLight(0xffffff, 1.5);
     scene.add(ambient);
 
-    // Preload consistent PNG dice face textures
-    const loadTextures = async () => {
-      try {
-        const assets = await Promise.all(DICE_FACE_ASSETS.map((m) => Asset.fromModule(m).downloadAsync()));
-        const uris = assets.map((a) => (a.localUri ?? a.uri) as string);
-        const textures: THREE.Texture[] = [];
-
-        for (const uri of uris) {
-          try {
-            const tex = await (ExpoTHREE as any).loadAsync(uri, undefined, { renderer: rendererRef.current });
-            if (tex) {
-              tex.generateMipmaps = true;
-              tex.minFilter = THREE.LinearMipmapLinearFilter;
-              tex.magFilter = THREE.LinearFilter;
-              if ((THREE as any).SRGBColorSpace) {
-                tex.colorSpace = (THREE as any).SRGBColorSpace;
-              }
-              textures.push(tex as THREE.Texture);
-            }
-          } catch {
-            const tex = new THREE.Texture();
-            textures.push(tex);
-          }
-        }
-
-        faceTexturesRef.current = textures;
-        return textures;
-      } catch (e) {
-        return undefined;
+    // Decode embedded 128x128 RGBA DataTextures synchronously (100% reliable in Release APKs)
+    const decodeBase64RGBA = (b64: string): Uint8Array => {
+      const lookup = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      const len = b64.length;
+      let pad = 0;
+      if (len > 0 && b64[len - 1] === '=') pad++;
+      if (len > 1 && b64[len - 2] === '=') pad++;
+      const outLen = (len * 3) / 4 - pad;
+      const bytes = new Uint8Array(new ArrayBuffer(outLen));
+      let p = 0;
+      for (let i = 0; i < len; i += 4) {
+        const c1 = lookup.indexOf(b64[i]);
+        const c2 = lookup.indexOf(b64[i + 1]);
+        const c3 = lookup.indexOf(b64[i + 2]);
+        const c4 = lookup.indexOf(b64[i + 3]);
+        const n = (c1 << 18) | (c2 << 12) | ((c3 & 63) << 6) | (c4 & 63);
+        bytes[p++] = (n >> 16) & 255;
+        if (p < outLen) bytes[p++] = (n >> 8) & 255;
+        if (p < outLen) bytes[p++] = n & 255;
       }
+      return bytes;
+    };
+
+    const loadTextures = async (): Promise<THREE.Texture[]> => {
+      const textures: THREE.Texture[] = DICE_TEXTURE_BASE64.map((b64) => {
+        const bytes = decodeBase64RGBA(b64);
+        const tex = new THREE.DataTexture(
+          bytes as unknown as BufferSource,
+          DICE_TEXTURE_SIZE,
+          DICE_TEXTURE_SIZE,
+          THREE.RGBAFormat
+        );
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.flipY = false;
+        if ((THREE as any).SRGBColorSpace) {
+          tex.colorSpace = (THREE as any).SRGBColorSpace;
+        }
+        tex.needsUpdate = true;
+        return tex;
+      });
+      faceTexturesRef.current = textures;
+      return textures;
     };
 
     const initScene = (textures?: THREE.Texture[]) => {
