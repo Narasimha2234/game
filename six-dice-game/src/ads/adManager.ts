@@ -51,6 +51,7 @@ class AdManager {
   // Rewarded (Slot Machine) Ad state
   private rewardedAd: any = null;
   private rewardedLoaded = false;
+  private rewardedLoading = false;
 
   private appStateSub: { remove: () => void } | null = null;
 
@@ -205,18 +206,22 @@ class AdManager {
   preloadRewarded(): void {
     const sdk = getAdMobSDK();
     if (!sdk) return;
+    if (this.rewardedLoaded || this.rewardedLoading) return;
 
     const { RewardedAd, RewardedAdEventType, AdEventType } = sdk;
     const ad = RewardedAd.createForAdRequest(AD_UNIT_IDS.REWARDED, AD_REQUEST_OPTIONS);
     this.rewardedAd = ad;
     this.rewardedLoaded = false;
+    this.rewardedLoading = true;
 
     ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
       this.rewardedLoaded = true;
+      this.rewardedLoading = false;
     });
 
     ad.addAdEventListener(AdEventType.ERROR, () => {
       this.rewardedLoaded = false;
+      this.rewardedLoading = false;
     });
 
     ad.load();
@@ -228,21 +233,51 @@ class AdManager {
   }
 
   /**
-   * Shows Rewarded Ad for the Free Coins Slot Machine.
-   * Resolves true if user earned the reward (or in Expo Go dev fallback).
+   * Shows Rewarded Ad for Free Coins / Slot Machine.
+   * If the ad is still loading, waits up to 8s for it to load before showing.
+   * Resolves true only when user earns the reward (or in Expo Go dev fallback).
    */
-  showRewardedSpinAd(): Promise<boolean> {
+  async showRewardedSpinAd(): Promise<boolean> {
     const sdk = getAdMobSDK();
     if (!sdk) {
-      return Promise.resolve(true);
+      return true;
     }
 
-    if (!this.rewardedAd || !this.rewardedLoaded) {
+    if (!this.rewardedLoaded) {
       this.preloadRewarded();
-      return Promise.resolve(false);
+      const loaded = await new Promise<boolean>((resolve) => {
+        if (!this.rewardedAd) {
+          resolve(false);
+          return;
+        }
+        const { RewardedAdEventType, AdEventType } = sdk;
+        let done = false;
+        const finishLoad = (ok: boolean) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          unsubLoad();
+          unsubErr();
+          resolve(ok);
+        };
+        const timer = setTimeout(() => finishLoad(this.rewardedLoaded), 8000);
+        const unsubLoad = this.rewardedAd.addAdEventListener(
+          RewardedAdEventType.LOADED,
+          () => finishLoad(true)
+        );
+        const unsubErr = this.rewardedAd.addAdEventListener(
+          AdEventType.ERROR,
+          () => finishLoad(false)
+        );
+      });
+
+      if (!loaded || !this.rewardedAd) {
+        return false;
+      }
     }
 
     const { RewardedAdEventType, AdEventType } = sdk;
+    const adToShow = this.rewardedAd;
 
     return new Promise((resolve) => {
       let earned = false;
@@ -255,21 +290,21 @@ class AdManager {
         this.preloadRewarded();
       };
 
-      const unsubEarn = this.rewardedAd.addAdEventListener(
+      const unsubEarn = adToShow.addAdEventListener(
         RewardedAdEventType.EARNED_REWARD,
         () => {
           earned = true;
         }
       );
 
-      const unsubClose = this.rewardedAd.addAdEventListener(AdEventType.CLOSED, () => {
+      const unsubClose = adToShow.addAdEventListener(AdEventType.CLOSED, () => {
         unsubEarn();
         unsubClose();
         unsubError();
         finish();
       });
 
-      const unsubError = this.rewardedAd.addAdEventListener(AdEventType.ERROR, () => {
+      const unsubError = adToShow.addAdEventListener(AdEventType.ERROR, () => {
         unsubEarn();
         unsubClose();
         unsubError();
@@ -278,7 +313,8 @@ class AdManager {
 
       try {
         this.rewardedLoaded = false;
-        this.rewardedAd.show();
+        this.rewardedLoading = false;
+        adToShow.show();
       } catch {
         unsubEarn();
         unsubClose();

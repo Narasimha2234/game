@@ -139,8 +139,10 @@ export default function GameScreen({ onBack }: GameScreenProps) {
 
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.viewportContainer}>
-          {/* Top Banner Ad */}
-          <AdBanner style={{ marginBottom: 2 }} />
+          {/* Top Banner Ad (fixed height slot so the 3D dice table never resizes mid-game) */}
+          <View style={styles.topAdSlot}>
+            <AdBanner />
+          </View>
 
           {/* 1. Carved Toy-Wood Header HUD */}
           <Header onBack={onBack} />
@@ -348,6 +350,12 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'space-between',
     paddingBottom: 4,
+  },
+  topAdSlot: {
+    height: 52,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tableWrapper: {
     flex: 1,

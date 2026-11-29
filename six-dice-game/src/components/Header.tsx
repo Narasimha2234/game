@@ -14,6 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useGameStore } from '../store/gameStore';
 import { usePlayerStore } from '../store/playerStore';
 import { useCoinAnimationStore } from '../store/coinAnimationStore';
+import { adManager } from '../ads/adManager';
 import { Colors } from '../constants/colors';
 import { LOGO_DIE_ASSET } from '../constants/diceFaces';
 import Icon3D from './Icon3D';
@@ -32,6 +33,8 @@ const Header: React.FC<HeaderProps> = ({ onBack }) => {
   const pulseScale = useRef(new Animated.Value(1)).current;
   const [displayedBalance, setDisplayedBalance] = useState<number>(walletBalance);
   const [vaultVisible, setVaultVisible] = useState(false);
+  const [isLoadingReward, setIsLoadingReward] = useState(false);
+  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
   const displayedBalanceRef = useRef<number>(walletBalance);
   const lastWinTsRef = useRef<number>(0);
 
@@ -100,16 +103,34 @@ const Header: React.FC<HeaderProps> = ({ onBack }) => {
     if (hapticEnabled && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
+    setVaultNotice(null);
+    adManager.preloadRewarded();
     setVaultVisible(true);
   };
 
-  const handleClaimChips = async (amount: number) => {
+  const handleWatchRewardVideo = async () => {
+    if (isLoadingReward) return;
     if (hapticEnabled && Platform.OS !== 'web') {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
-    await refillWallet(amount);
-    notifyWalletPulse();
+
+    setIsLoadingReward(true);
+    setVaultNotice(null);
+    // Close modal before presenting native RewardedAd so Android/iOS dialog layers don't block the ad
     setVaultVisible(false);
+    const earned = await adManager.showRewardedSpinAd();
+    setIsLoadingReward(false);
+
+    if (earned) {
+      await refillWallet(100);
+      notifyWalletPulse();
+      if (hapticEnabled && Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    } else {
+      setVaultNotice('Watch the full video to earn +100 chips.');
+      setVaultVisible(true);
+    }
   };
 
   return (
@@ -207,22 +228,30 @@ const Header: React.FC<HeaderProps> = ({ onBack }) => {
                 </Text>
               </LinearGradient>
 
-              <Text style={styles.packHeading}>TAP A PACK TO ADD CHIPS</Text>
-              <View style={styles.packRow}>
-                {[1000, 5000, 10000].map((amt) => (
-                  <TouchableOpacity
-                    key={amt}
-                    style={styles.packLip}
-                    onPress={() => handleClaimChips(amt)}
-                    activeOpacity={0.85}
-                  >
-                    <LinearGradient colors={Colors.gradientGold} style={styles.packBtn}>
-                      <Text style={styles.packAmount}>+₹{amt.toLocaleString('en-IN')}</Text>
-                      <Text style={styles.packTag}>FREE</Text>
-                    </LinearGradient>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              <Text style={styles.packHeading}>NEED MORE CHIPS?</Text>
+              <TouchableOpacity
+                style={[styles.rewardLip, isLoadingReward && { opacity: 0.7 }]}
+                onPress={handleWatchRewardVideo}
+                disabled={isLoadingReward}
+                activeOpacity={0.85}
+              >
+                <LinearGradient
+                  colors={['#10B981', '#059669']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.rewardBtn}
+                >
+                  <Text style={styles.rewardEmoji}>🎬</Text>
+                  <Text style={styles.rewardText}>
+                    {isLoadingReward ? 'LOADING VIDEO...' : 'WATCH AD FOR +100'}
+                  </Text>
+                  {!isLoadingReward && <Text style={styles.rewardEmoji}>🪙</Text>}
+                </LinearGradient>
+              </TouchableOpacity>
+
+              {vaultNotice && (
+                <Text style={styles.vaultNoticeText}>{vaultNotice}</Text>
+              )}
 
               <TouchableOpacity
                 style={styles.closeBtn}
@@ -481,37 +510,45 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginBottom: 8,
   },
-  packRow: {
-    flexDirection: 'row',
-    gap: 8,
+  rewardLip: {
     width: '100%',
-    marginBottom: 16,
+    borderRadius: 16,
+    backgroundColor: '#064E3B',
+    paddingBottom: 3.5,
+    marginBottom: 12,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.45,
+    shadowRadius: 8,
+    elevation: 6,
   },
-  packLip: {
-    flex: 1,
-    borderRadius: 14,
-    backgroundColor: '#9A3412',
-    paddingBottom: 3,
-  },
-  packBtn: {
-    borderRadius: 13,
-    borderWidth: 1.2,
-    borderColor: '#FEF9C3',
-    paddingVertical: 10,
+  rewardBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 15,
+    borderWidth: 1.5,
+    borderColor: '#A7F3D0',
+    paddingVertical: 13,
+    paddingHorizontal: 14,
   },
-  packAmount: {
-    color: '#3B150E',
-    fontSize: 12.5,
+  rewardEmoji: {
+    fontSize: 16,
+  },
+  rewardText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
     fontFamily: 'Outfit_700Bold',
     fontWeight: '800',
-  },
-  packTag: {
-    color: '#78350F',
-    fontSize: 8.5,
-    fontFamily: 'Outfit_700Bold',
     letterSpacing: 0.8,
-    marginTop: 1,
+  },
+  vaultNoticeText: {
+    color: '#FDE68A',
+    fontSize: 11.5,
+    fontFamily: 'Outfit_500Medium',
+    textAlign: 'center',
+    marginBottom: 10,
   },
   closeBtn: {
     width: '100%',

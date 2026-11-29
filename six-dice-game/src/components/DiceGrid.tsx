@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useCallback } from 'react';
+import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Asset } from 'expo-asset';
 import { GLView } from 'expo-gl';
@@ -31,10 +31,10 @@ const INITIAL_DICE_POSITIONS: [number, number, number][] = [
 ];
 
 function generateRandomTablePositions(count: number = 6): [number, number, number][] {
-  const minDist = 0.94;
+  const minDist = 0.84;
   const minDistSq = minDist * minDist;
-  const maxX = 1.36;
-  const maxY = 0.68;
+  const maxX = 1.42;
+  const maxY = 0.72;
 
   // Shuffle the 6 spacious table sectors so dice scatter differently every round
   const sectors = [...INITIAL_DICE_POSITIONS];
@@ -101,8 +101,8 @@ const DELAYS = [0, 80, 160, 50, 130, 210];
 
 function createDieMesh(textures?: THREE.Texture[]): THREE.Group {
   const group = new THREE.Group();
-  const SIZE = 0.58;
-  const CORNER_RADIUS = 0.075; // Modern rounded casino dice corner radius
+  const SIZE = 0.46;
+  const CORNER_RADIUS = 0.062; // Sleek rounded toy-wood die corner radius
   const SEGMENTS = 4; // Smooth rounded bevel curvature
 
   // 1. Sleek, high-gloss modern ivory-white dice body with smooth rounded corners
@@ -162,7 +162,7 @@ function createDieMesh(textures?: THREE.Texture[]): THREE.Group {
 }
 
 function createShadowDisc(): THREE.Mesh {
-  const geo = new THREE.CircleGeometry(0.32, 32);
+  const geo = new THREE.CircleGeometry(0.26, 32);
   const mat = new THREE.MeshBasicMaterial({
     color: 0x000000,
     transparent: true,
@@ -210,6 +210,7 @@ const DiceGrid: React.FC = () => {
   onDiceLandedRef.current = onDiceLanded;
 
   const mountedRef = useRef(true);
+  const [glKey, setGlKey] = useState(0);
   const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -402,7 +403,7 @@ const DiceGrid: React.FC = () => {
 
     glRef.current = gl;
     const aspect = gl.drawingBufferWidth / Math.max(1, gl.drawingBufferHeight);
-    const frustumSize = Math.max(2.6, 4.0 / aspect);
+    const frustumSize = Math.max(2.9, 4.2 / aspect);
     // Front-on camera alignment: user sees 100% only the result settled face directly
     const camera = new THREE.OrthographicCamera(
       (-frustumSize * aspect) / 2,
@@ -771,21 +772,18 @@ const DiceGrid: React.FC = () => {
       const { width, height } = e.nativeEvent.layout;
       if (width <= 0 || height <= 0) return;
 
-      const camera = cameraRef.current;
-      const renderer = rendererRef.current;
       const gl = glRef.current;
-      const aspect = width / height;
-      const frustumSize = Math.max(2.6, 4.0 / aspect);
-
-      if (camera) {
-        camera.left = (-frustumSize * aspect) / 2;
-        camera.right = (frustumSize * aspect) / 2;
-        camera.top = frustumSize / 2;
-        camera.bottom = -frustumSize / 2;
-        camera.updateProjectionMatrix();
-      }
-      if (renderer && gl) {
-        renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
+      if (gl && gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0) {
+        const layoutAspect = width / height;
+        const glAspect = gl.drawingBufferWidth / gl.drawingBufferHeight;
+        // If native surface aspect drifted from drawingBuffer, remount GLView cleanly so dice never stretch
+        if (Math.abs(layoutAspect - glAspect) > 0.08) {
+          if (rafRef.current) cancelAnimationFrame(rafRef.current);
+          rendererRef.current?.dispose();
+          rendererRef.current = null;
+          glRef.current = null;
+          setGlKey((k) => k + 1);
+        }
       }
     },
     []
@@ -793,7 +791,7 @@ const DiceGrid: React.FC = () => {
 
   return (
     <View style={styles.container} onLayout={handleContainerLayout}>
-      <GLView style={StyleSheet.absoluteFill} onContextCreate={onContextCreate} />
+      <GLView key={glKey} style={StyleSheet.absoluteFill} onContextCreate={onContextCreate} />
     </View>
   );
 };
