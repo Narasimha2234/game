@@ -20,7 +20,7 @@ import { getBackendBaseUrl, STORAGE_KEYS, apiClient } from '../api/client';
 import { Colors } from '../constants/colors';
 
 const LoginScreen: React.FC = () => {
-  const { login, isLoading, error, clearError } = useAuthStore();
+  const { login, loginDemo, isLoading, isDemoLoading, error, clearError } = useAuthStore();
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -66,6 +66,11 @@ const LoginScreen: React.FC = () => {
   const handleLogin = async () => {
     if (!username.trim() || !password.trim()) return;
     await login(username.trim(), password);
+  };
+
+  const handleDemoLogin = async () => {
+    clearError();
+    await loginDemo();
   };
 
   const handleQuickFill = () => {
@@ -199,6 +204,42 @@ const LoginScreen: React.FC = () => {
                   </View>
                 ) : (
                   <Text style={styles.submitButtonText}>ENTER GAME ROOM</Text>
+                )}
+              </TouchableOpacity>
+
+              {/* Divider */}
+              <View style={styles.dividerRow}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>OR TRY FREE</Text>
+                <View style={styles.dividerLine} />
+              </View>
+
+              {/* Demo Mode Button */}
+              <TouchableOpacity
+                style={styles.demoButton}
+                onPress={handleDemoLogin}
+                disabled={isLoading || isDemoLoading}
+                activeOpacity={0.85}
+              >
+                <LinearGradient
+                  colors={['#059669', '#10b981', '#047857']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={[StyleSheet.absoluteFill, { borderRadius: 14 }]}
+                />
+                {isDemoLoading ? (
+                  <View style={styles.loadingRow}>
+                    <ActivityIndicator color="#ffffff" size="small" />
+                    <Text style={styles.demoButtonText}>Entering Demo Mode...</Text>
+                  </View>
+                ) : (
+                  <View style={styles.demoBtnRow}>
+                    <Text style={styles.demoBtnEmoji}>🎲</Text>
+                    <View style={styles.demoBtnTextWrapper}>
+                      <Text style={styles.demoButtonText}>PLAY IN DEMO MODE</Text>
+                      <Text style={styles.demoButtonSubtext}>Practice with ₹10,000 chips • Instant 1-tap play</Text>
+                    </View>
+                  </View>
                 )}
               </TouchableOpacity>
 
@@ -474,6 +515,62 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_700Bold',
     fontWeight: '700',
     letterSpacing: 1.2,
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 14,
+    gap: 10,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  dividerText: {
+    color: 'rgba(148, 163, 184, 0.65)',
+    fontSize: 10,
+    fontFamily: 'Outfit_600SemiBold',
+    letterSpacing: 1,
+  },
+  demoButton: {
+    width: '100%',
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#10b981',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 5,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(52, 211, 153, 0.45)',
+  },
+  demoBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  demoBtnEmoji: {
+    fontSize: 22,
+  },
+  demoBtnTextWrapper: {
+    alignItems: 'flex-start',
+  },
+  demoButtonText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  demoButtonSubtext: {
+    color: 'rgba(255, 255, 255, 0.88)',
+    fontSize: 9.5,
+    fontFamily: 'Outfit_500Medium',
   },
   quickFillBtn: {
     marginTop: 14,

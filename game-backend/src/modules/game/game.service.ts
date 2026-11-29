@@ -135,33 +135,40 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
   private async transitionToRolling() {
     if (!this.activeRound) return;
 
-    // Generate random 6 dice results (or use admin manual preset, or auto minimum profit calculator)
+    // Check if admin staged manual dice during BETTING_OPEN
     let finalDice: number[];
+    let isManualPreset = false;
+
     if (this.presetDice && Array.isArray(this.presetDice) && this.presetDice.length === 6) {
       finalDice = [...this.presetDice];
+      isManualPreset = true;
       this.logger.log(
-        `[MANUAL MODE] Using admin configured dice for Round #${this.activeRound.roundNumber}: [${finalDice.join(", ")}]`,
+        `[MANUAL MODE AT ROLL START] Using admin configured dice for Round #${this.activeRound.roundNumber}: [${finalDice.join(", ")}]`,
       );
-      this.presetDice = null; // Clear after applying to this round
-    } else if (
-      this.activeRound.mode === GameMode.AUTOMATIC &&
-      typeof this.activeRound.minProfitPercentage === "number" &&
-      this.activeRound.minProfitPercentage > 0
-    ) {
+      // Keep this.presetDice intact so admin panel UI reflects that manual preset is locked in during rolling
+    } else {
+      // Auto calculate fallback dice based on frozen bet pools right at the start of rolling
       const currentBets = await this.gameBetRepository.find({
         where: [
           { round: { id: this.activeRound.id } },
           { roundNumber: this.activeRound.roundNumber },
         ],
+        relations: { user: true },
       });
+      const minProfit =
+        typeof this.activeRound.minProfitPercentage === "number" &&
+        this.activeRound.minProfitPercentage > 0
+          ? this.activeRound.minProfitPercentage
+          : 0;
+
+      // Filter for real bets when calculating house profit constraint so virtual demo chips do not skew outcomes
+      const realBets = currentBets.filter((b) => !b.user?.email?.startsWith("demo_"));
       finalDice = this.calculateProfitConstrainedDice(
-        currentBets,
-        this.activeRound.minProfitPercentage,
+        realBets.length > 0 ? realBets : currentBets,
+        minProfit,
       );
-    } else {
-      finalDice = Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1);
       this.logger.log(
-        `[AUTO PURE RANDOM] Random dice generated for Round #${this.activeRound.roundNumber}: [${finalDice.join(", ")}]`,
+        `[AUTO FALLBACK INITIALIZED] Round #${this.activeRound.roundNumber} rolling with auto fallback dice: [${finalDice.join(", ")}]. Admin can override during rolling before timer ends.`,
       );
     }
 
@@ -172,13 +179,20 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
 
     this.activeRound = await this.gameRoundRepository.save(this.activeRound);
     this.logger.log(
-      `Round #${this.activeRound.roundNumber} rolling started for ${rollDuration}s with dice: [${finalDice.join(", ")}]`,
+      `Round #${this.activeRound.roundNumber} rolling started for ${rollDuration}s with dice: [${finalDice.join(", ")}] (manual: ${isManualPreset})`,
     );
   }
 
   /**
-   * Calculates optimal 6-dice outcome to guarantee admin minimum profit percentage
-   * while giving money to winning players whenever possible.
+   * Calculates optimal 6-dice outcome for AUTOMATIC mode in both cases:
+   * 1. When admin sets a minimum profit percentage (guarantees house gets >= minProfitPercentage profit)
+   * 2. When admin does not set a percentage (safe auto mode where house keeps non-negative profit >= 0)
+   *
+   * In both cases, the algorithm optimizes outcomes to:
+   * - Maximize the number of distinct winning players (fewer players lose).
+   * - Maximize the number of small-bet players who win.
+   * - Distribute payouts so more players win, build trust, and play continuously.
+   * - Randomly select among top-scoring candidate distributions to ensure natural dice variety.
    */
   private calculateProfitConstrainedDice(
     bets: GameBet[],
@@ -186,8 +200,27 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
   ): number[] {
     const totalPool = bets.reduce((sum, b) => sum + (b.amount || 0), 0);
     if (totalPool <= 0) {
-      return Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1);
+      const randomDice = Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1);
+      this.logger.log(
+        `[AUTO ENGINE] No bets placed in Round #${this.activeRound?.roundNumber || ""}. Rolling natural random dice: [${randomDice.join(", ")}]`,
+      );
+      return randomDice;
     }
+
+    // Group bets by player (user ID) to track individual player outcomes
+    const userBetsMap = new Map<string, GameBet[]>();
+    for (const b of bets) {
+      const uId = b.user?.id || `anon_${b.id}`;
+      if (!userBetsMap.has(uId)) {
+        userBetsMap.set(uId, []);
+      }
+      userBetsMap.get(uId)!.push(b);
+    }
+    const totalPlayersCount = userBetsMap.size;
+
+    // Determine small-bet threshold dynamically based on round's bet distribution
+    const sortedAmounts = bets.map((b) => b.amount).sort((a, b) => a - b);
+    const medianBetAmount = sortedAmounts[Math.floor(sortedAmounts.length / 2)] || 0;
 
     // Tally total bets by face (1 to 6)
     const faceBets: { [face: number]: number } = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
@@ -233,6 +266,11 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
       payout: number;
       profit: number;
       profitPct: number;
+      winningUsersCount: number;
+      smallBetWinningUsersCount: number;
+      winningSmallBetsTotalCount: number;
+      netPositiveUsersCount: number;
+      playerScore: number;
     }
 
     const validWithWinners: ScoredDist[] = [];
@@ -243,14 +281,65 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
       const payout = computePayout(counts);
       const profit = totalPool - payout;
       const profitPct = (profit / totalPool) * 100;
-      const scored: ScoredDist = { counts, payout, profit, profitPct };
+
+      // Evaluate player outcomes for this distribution
+      let winningUsersCount = 0;
+      let smallBetWinningUsersCount = 0;
+      let winningSmallBetsTotalCount = 0;
+      let netPositiveUsersCount = 0;
+
+      for (const [, userBets] of userBetsMap.entries()) {
+        let userTotalBet = 0;
+        let userTotalPayout = 0;
+        let userHasWin = false;
+        let userHasSmallWin = false;
+
+        for (const b of userBets) {
+          userTotalBet += b.amount;
+          const matchCount = counts[b.selectedNumber - 1];
+          if (matchCount > 0) {
+            userHasWin = true;
+            userTotalPayout += b.amount * (1 + matchCount);
+            if (b.amount <= medianBetAmount) {
+              userHasSmallWin = true;
+              winningSmallBetsTotalCount += 1;
+            }
+          }
+        }
+
+        if (userHasWin) winningUsersCount += 1;
+        if (userHasSmallWin) smallBetWinningUsersCount += 1;
+        if (userTotalPayout > userTotalBet) netPositiveUsersCount += 1;
+      }
+
+      // Player Score:
+      // 1. Maximize distinct winning players (heavily minimizes losing players)
+      // 2. Maximize small-bet winning players (small bet players win & gain trust)
+      // 3. Maximize small bets won & net positive players
+      const playerScore =
+        winningUsersCount * 10000 +
+        smallBetWinningUsersCount * 5000 +
+        netPositiveUsersCount * 2000 +
+        winningSmallBetsTotalCount * 500;
+
+      const scored: ScoredDist = {
+        counts,
+        payout,
+        profit,
+        profitPct,
+        winningUsersCount,
+        smallBetWinningUsersCount,
+        winningSmallBetsTotalCount,
+        netPositiveUsersCount,
+        playerScore,
+      };
 
       if (!bestProfitDist || profit > bestProfitDist.profit) {
         bestProfitDist = scored;
       }
 
       if (profit >= minRequiredProfit) {
-        if (payout > 0) {
+        if (payout > 0 && winningUsersCount > 0) {
           validWithWinners.push(scored);
         } else {
           validZeroPayout.push(scored);
@@ -259,25 +348,41 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
     }
 
     let chosenDist: ScoredDist;
+
     if (validWithWinners.length > 0) {
-      // Prioritize exciting rounds where players win while house meets or exceeds target profit
-      const randIdx = Math.floor(Math.random() * validWithWinners.length);
-      chosenDist = validWithWinners[randIdx];
+      // Find the highest player satisfaction score among valid distributions
+      const maxScore = Math.max(...validWithWinners.map((d) => d.playerScore));
+
+      // Filter all candidates with the top score
+      const topCandidates = validWithWinners.filter((d) => d.playerScore === maxScore);
+
+      // Randomly pick among the top candidates to ensure roll randomness and unpredictability
+      const randIdx = Math.floor(Math.random() * topCandidates.length);
+      chosenDist = topCandidates[randIdx];
+
+      const modeLabel =
+        minProfitPercentage > 0
+          ? `TARGET PROFIT >= ${minProfitPercentage}%`
+          : "PURE AUTO (SAFE PROFIT >= 0%)";
+
       this.logger.log(
-        `[AUTO PROFIT ENGINE] Selected outcome with winners! Total Pool: ₹${totalPool}, Payout: ₹${chosenDist.payout}, House Profit: ₹${chosenDist.profit} (${chosenDist.profitPct.toFixed(1)}% >= target ${minProfitPercentage}%)`,
+        `[AUTO RESULT ENGINE - ${modeLabel}] ` +
+          `Round #${this.activeRound?.roundNumber || ""}: ` +
+          `Total Pool: ₹${totalPool} (${bets.length} bets from ${totalPlayersCount} players, median bet: ₹${medianBetAmount}). ` +
+          `Payout: ₹${chosenDist.payout}, House Profit: ₹${chosenDist.profit} (${chosenDist.profitPct.toFixed(1)}%). ` +
+          `Winners: ${chosenDist.winningUsersCount}/${totalPlayersCount} players (${chosenDist.smallBetWinningUsersCount} small-bet winners, ${chosenDist.winningSmallBetsTotalCount} small bets won, ${chosenDist.netPositiveUsersCount} net positive). ` +
+          `Score: ${chosenDist.playerScore}.`,
       );
     } else if (validZeroPayout.length > 0) {
-      // If no valid outcome could pay winners and meet target profit, pick a zero-payout outcome
       const randIdx = Math.floor(Math.random() * validZeroPayout.length);
       chosenDist = validZeroPayout[randIdx];
       this.logger.log(
-        `[AUTO PROFIT ENGINE] Target ${minProfitPercentage}% met with zero payout outcome (Total Pool: ₹${totalPool}, Profit: 100%).`,
+        `[AUTO RESULT ENGINE] Target ${minProfitPercentage}% required zero payout outcome (Total Pool: ₹${totalPool}, Profit: 100%).`,
       );
     } else if (bestProfitDist) {
-      // In edge cases where bets are spread across all faces and mathematically impossible to reach exact target %, use highest profit outcome
       chosenDist = bestProfitDist;
       this.logger.warn(
-        `[AUTO PROFIT ENGINE] Target ${minProfitPercentage}% mathematically unreachable with spread bets. Using highest profit outcome: ₹${chosenDist.profit} (${chosenDist.profitPct.toFixed(1)}%)`,
+        `[AUTO RESULT ENGINE] Target ${minProfitPercentage}% mathematically unreachable with spread bets. Using highest profit outcome: ₹${chosenDist.profit} (${chosenDist.profitPct.toFixed(1)}%).`,
       );
     } else {
       return Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1);
@@ -306,6 +411,20 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
 
     const roundId = this.activeRound.id;
     const roundNumber = this.activeRound.roundNumber;
+
+    // Settle with admin preset if set at ANY point before rolling timer ended; otherwise fallback to auto dice
+    if (this.presetDice && Array.isArray(this.presetDice) && this.presetDice.length === 6) {
+      this.activeRound.diceResults = [...this.presetDice];
+      this.logger.log(
+        `[SETTLING WITH ADMIN OVERRIDE] Round #${roundNumber} settled with admin-set dice: [${this.activeRound.diceResults.join(", ")}]`,
+      );
+      this.presetDice = null; // Clear after round is settled
+    } else {
+      this.logger.log(
+        `[SETTLING WITH AUTO FALLBACK] Round #${roundNumber} settled with auto-calculated dice: [${(this.activeRound.diceResults || []).join(", ")}]`,
+      );
+    }
+
     const diceResults = this.activeRound.diceResults || [1, 2, 3, 4, 5, 6];
 
     // Fetch all pending bets for this round
@@ -320,7 +439,11 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
     for (const bet of bets) {
       if (bet.status !== GameBetStatus.PENDING) continue;
 
-      totalBets += bet.amount;
+      const isDemo = bet.user?.email?.startsWith("demo_");
+      if (!isDemo) {
+        totalBets += bet.amount;
+      }
+
       const matchCount = diceResults.filter((roll) => roll === bet.selectedNumber).length;
       bet.matchingCount = matchCount;
       bet.diceRolls = diceResults;
@@ -329,7 +452,9 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
         const payout = bet.amount + bet.amount * matchCount;
         bet.status = GameBetStatus.WON;
         bet.payout = payout;
-        totalPayout += payout;
+        if (!isDemo) {
+          totalPayout += payout;
+        }
 
         await this.userService.updateWalletBalance(bet.user.id, payout);
         await this.createTransactionRecord(
@@ -371,6 +496,9 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
     if (this.activeRound.mode === GameMode.STOPPED) {
       return;
     }
+
+    // Reset manual preset for new round so each round starts in auto mode by default
+    this.presetDice = null;
 
     const nextRoundNumber = this.activeRound.roundNumber + 1;
     const betDuration = this.activeRound.betTimeSeconds || 30;
@@ -571,7 +699,8 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
         this.activeRound!.minProfitPercentage = null;
         this.logger.log("Admin disabled minimum profit constraint (pure random auto mode)");
       } else {
-        const clamped = Math.min(95, Math.max(1, Number(dto.minProfitPercentage)));
+        const num = Number(dto.minProfitPercentage);
+        const clamped = Math.min(95, Math.max(0.01, parseFloat(num.toFixed(2))));
         this.activeRound!.minProfitPercentage = clamped;
         this.logger.log(`Admin set minimum profit percentage: ${clamped}%`);
       }
@@ -589,9 +718,40 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
       this.activeRound!.intervalTimeSeconds = dto.intervalTimeSeconds;
     }
 
-    if (dto.manualDice && dto.manualDice.length === 6) {
-      this.presetDice = dto.manualDice;
+    if (dto.manualDice && Array.isArray(dto.manualDice) && dto.manualDice.length === 6) {
+      this.presetDice = [...dto.manualDice];
       this.logger.log(`Admin configured manual dice: [${dto.manualDice.join(", ")}]`);
+
+      // IF IN ROLLING OR BETTING_OPEN:
+      // Immediately update activeRound.diceResults so clients and live pollers get the new outcome immediately
+      if (this.activeRound && (this.activeRound.phase === GameRoundPhase.ROLLING || this.activeRound.phase === GameRoundPhase.BETTING_OPEN)) {
+        this.activeRound.diceResults = [...dto.manualDice];
+        this.logger.log(
+          `[LIVE ROLLING OVERRIDE] Round #${this.activeRound.roundNumber} (${this.activeRound.phase}) active diceResults updated in real-time to: [${dto.manualDice.join(", ")}]`,
+        );
+      }
+    } else if (dto.manualDice === null || dto.clearManualDice === true) {
+      this.presetDice = null;
+      this.logger.log(`Admin cleared manual dice override; falling back to automatic engine`);
+
+      if (this.activeRound && this.activeRound.phase === GameRoundPhase.ROLLING) {
+        const currentBets = await this.gameBetRepository.find({
+          where: [
+            { round: { id: this.activeRound.id } },
+            { roundNumber: this.activeRound.roundNumber },
+          ],
+          relations: { user: true },
+        });
+        const realBets = currentBets.filter((b) => !b.user?.email?.startsWith("demo_"));
+        const autoDice = this.calculateProfitConstrainedDice(
+          realBets.length > 0 ? realBets : currentBets,
+          this.activeRound.minProfitPercentage || 0,
+        );
+        this.activeRound.diceResults = autoDice;
+        this.logger.log(
+          `[ROLLING REVERT TO AUTO] Recalculated auto fallback dice: [${autoDice.join(", ")}]`,
+        );
+      }
     }
 
     if (dto.action === "start") {
@@ -743,5 +903,89 @@ export class GameService implements OnModuleInit, OnModuleDestroy {
       take: limit,
     });
     return rounds;
+  }
+
+  /**
+   * Calculates house revenue, payouts, and net profit or loss for a given timeframe
+   */
+  private async calculateHouseMetrics(since?: Date) {
+    const roundQb = this.gameRoundRepository
+      .createQueryBuilder("round")
+      .select("COALESCE(SUM(round.totalBetsAmount), 0)", "totalBets")
+      .addSelect("COALESCE(SUM(round.totalPayoutAmount), 0)", "totalPayout")
+      .addSelect("COUNT(round.id)", "totalRounds")
+      .where("round.phase = :phase", { phase: GameRoundPhase.SETTLED });
+
+    if (since) {
+      roundQb.andWhere("round.createdAt >= :since", { since });
+    }
+
+    const roundStats = await roundQb.getRawOne();
+    const totalBets = Number(roundStats?.totalBets || 0);
+    const totalPayout = Number(roundStats?.totalPayout || 0);
+    const totalRounds = Number(roundStats?.totalRounds || 0);
+
+    const betQb = this.gameBetRepository
+      .createQueryBuilder("bet")
+      .leftJoin("bet.user", "user")
+      .select("COUNT(bet.id)", "totalBetsCount")
+      .addSelect("COUNT(DISTINCT user.id)", "uniquePlayersCount")
+      .where("bet.status IN (:...statuses)", { statuses: [GameBetStatus.WON, GameBetStatus.LOST] });
+
+    if (since) {
+      betQb.andWhere("bet.createdAt >= :since", { since });
+    }
+
+    const betStats = await betQb.getRawOne();
+    const totalBetsCount = Number(betStats?.totalBetsCount || 0);
+    const uniquePlayersCount = Number(betStats?.uniquePlayersCount || 0);
+
+    const net = totalBets - totalPayout;
+    const isProfit = net >= 0;
+    const marginPercentage =
+      totalBets > 0 ? parseFloat(((Math.abs(net) / totalBets) * 100).toFixed(2)) : 0;
+
+    return {
+      totalBets,
+      totalPayout,
+      netProfit: net, // positive means profit, negative means loss
+      isProfit,
+      marginPercentage,
+      totalRounds,
+      totalBetsCount,
+      uniquePlayersCount,
+    };
+  }
+
+  /**
+   * Retrieves house profit and loss analytics for 24h, 7d, 30d, and all-time
+   */
+  async getHouseStats(selectedPeriod: "24h" | "7d" | "30d" | "all" = "24h") {
+    const now = Date.now();
+    const d24h = new Date(now - 24 * 60 * 60 * 1000);
+    const d7d = new Date(now - 7 * 24 * 60 * 60 * 1000);
+    const d30d = new Date(now - 30 * 24 * 60 * 60 * 1000);
+
+    const [stats24h, stats7d, stats30d, statsAll, demoStats] = await Promise.all([
+      this.calculateHouseMetrics(d24h),
+      this.calculateHouseMetrics(d7d),
+      this.calculateHouseMetrics(d30d),
+      this.calculateHouseMetrics(undefined),
+      this.userService.getDemoStats(),
+    ]);
+
+    const periods = {
+      "24h": stats24h,
+      "7d": stats7d,
+      "30d": stats30d,
+      all: statsAll,
+    };
+
+    return {
+      selectedPeriod,
+      summary: periods[selectedPeriod] || periods["24h"],
+      periods,
+      demoStats,
+    };
   }
 }

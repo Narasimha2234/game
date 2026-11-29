@@ -37,6 +37,12 @@ import {
   UserX,
   KeyRound,
   Smartphone,
+  TrendingUp,
+  TrendingDown,
+  Clock,
+  ArrowUpRight,
+  ArrowDownRight,
+  Scale,
 } from "lucide-react";
 
 interface UserItem {
@@ -54,6 +60,32 @@ interface UserItem {
   createdAt: string;
 }
 
+export interface HouseStatsPeriodData {
+  totalBets: number;
+  totalPayout: number;
+  netProfit: number;
+  isProfit: boolean;
+  marginPercentage: number;
+  totalRounds: number;
+  totalBetsCount: number;
+  uniquePlayersCount: number;
+}
+
+export interface HouseStatsData {
+  selectedPeriod: "24h" | "7d" | "30d" | "all";
+  summary: HouseStatsPeriodData;
+  periods: {
+    "24h": HouseStatsPeriodData;
+    "7d": HouseStatsPeriodData;
+    "30d": HouseStatsPeriodData;
+    all: HouseStatsPeriodData;
+  };
+  demoStats?: {
+    activeDemoPlayers: number;
+    totalDemoAccounts: number;
+  };
+}
+
 export default function DashboardPage() {
   const { user, logout, isAuthenticated, loading } = useAuth();
   const router = useRouter();
@@ -61,6 +93,15 @@ export default function DashboardPage() {
   const [users, setUsers] = useState<UserItem[]>([]);
   const [fetching, setFetching] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+
+  // House Profit & Loss State
+  const [houseStats, setHouseStats] = useState<HouseStatsData | null>(null);
+  const [demoStats, setDemoStats] = useState<{ activeDemoPlayers: number; totalDemoAccounts: number }>({
+    activeDemoPlayers: 0,
+    totalDemoAccounts: 0,
+  });
+  const [statsPeriod, setStatsPeriod] = useState<"24h" | "7d" | "30d" | "all">("24h");
+  const [statsLoading, setStatsLoading] = useState(false);
 
   // Modals state
   const [walletTargetPlayer, setWalletTargetPlayer] = useState<UserItem | null>(null);
@@ -88,13 +129,53 @@ export default function DashboardPage() {
     }
   }, []);
 
+  const fetchHouseStats = useCallback(async () => {
+    setStatsLoading(true);
+    try {
+      const res = await api.get("/api/game/house-stats");
+      if (res.data?.success && res.data?.data) {
+        setHouseStats(res.data.data);
+        if (res.data.data.demoStats) {
+          setDemoStats(res.data.data.demoStats);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to load house stats:", err);
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
+
+  // Periodic real-time sync for active demo players and house stats (every 5 seconds)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const interval = setInterval(() => {
+      api.get("/api/game/house-stats")
+        .then((res) => {
+          if (res.data?.success && res.data?.data) {
+            setHouseStats(res.data.data);
+            if (res.data.data.demoStats) {
+              setDemoStats(res.data.data.demoStats);
+            }
+          }
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated]);
+
+  const handleRefreshAll = async () => {
+    await Promise.all([fetchUsers(), fetchHouseStats()]);
+  };
+
   useEffect(() => {
     if (!loading && !isAuthenticated) {
       router.replace("/login");
     } else if (isAuthenticated) {
       fetchUsers();
+      fetchHouseStats();
     }
-  }, [loading, isAuthenticated, router, fetchUsers]);
+  }, [loading, isAuthenticated, router, fetchUsers, fetchHouseStats]);
 
   const handleToggleStatus = async (player: UserItem) => {
     setStatusUpdatingId(player.id);
@@ -161,6 +242,17 @@ export default function DashboardPage() {
 
   const totalWalletSum = players.reduce((sum, p) => sum + (Number(p.walletBalance) || 0), 0);
   const activePlayersCount = players.filter((p) => p.isActive !== false).length;
+
+  const activeStats: HouseStatsPeriodData = houseStats?.periods?.[statsPeriod] || {
+    totalBets: 0,
+    totalPayout: 0,
+    netProfit: 0,
+    isProfit: true,
+    marginPercentage: 0,
+    totalRounds: 0,
+    totalBetsCount: 0,
+    uniquePlayersCount: 0,
+  };
 
   return (
     <main className="min-h-screen bg-background text-foreground flex flex-col">
@@ -231,23 +323,23 @@ export default function DashboardPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={fetchUsers}
-              disabled={fetching}
+              onClick={handleRefreshAll}
+              disabled={fetching || statsLoading}
               className="gap-2 text-xs"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${fetching ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${fetching || statsLoading ? "animate-spin" : ""}`} />
               Refresh
             </Button>
             <AddPlayerDialog onPlayerAdded={fetchUsers} />
           </div>
         </div>
 
-        {/* Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* Metric Cards Grid (5 Cards: Registered Players, Real Balance, Active Demo Players, House P&L, Active Ratio) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
           <Card className="border-border/60">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">
-                Total Players
+                Registered Players
               </CardTitle>
               <Users className="w-4 h-4 text-sky-500" />
             </CardHeader>
@@ -262,7 +354,7 @@ export default function DashboardPage() {
           <Card className="border-border/60">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">
-                Total Wallet Balance
+                Total Real Balance
               </CardTitle>
               <Wallet className="w-4 h-4 text-emerald-500" />
             </CardHeader>
@@ -272,6 +364,92 @@ export default function DashboardPage() {
               </div>
               <p className="text-xs text-muted-foreground mt-1">
                 Total funds across all registered players
+              </p>
+            </CardContent>
+          </Card>
+
+          {/* DEDICATED SEPARATE CARD: Active Demo Players */}
+          <Card className="border-amber-500/40 bg-gradient-to-br from-amber-500/[0.08] via-amber-500/[0.03] to-transparent shadow-xs hover:border-amber-500/70 transition-all">
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-sm font-semibold text-amber-500 flex items-center gap-1.5">
+                <Gamepad2 className="w-4 h-4 text-amber-500" />
+                Active Demo Players
+              </CardTitle>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1 border ${
+                demoStats.activeDemoPlayers > 0
+                  ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                  : "bg-muted text-muted-foreground border-border"
+              }`}>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    demoStats.activeDemoPlayers > 0
+                      ? "bg-emerald-500 animate-pulse"
+                      : "bg-slate-400"
+                  }`}
+                />
+                {demoStats.activeDemoPlayers > 0 ? "LIVE" : "IDLE"}
+              </span>
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold flex items-baseline gap-2">
+                <span className="text-amber-500 font-mono text-3xl font-black">
+                  {demoStats.activeDemoPlayers}
+                </span>
+                <span className="text-xs text-muted-foreground font-normal">
+                  playing right now
+                </span>
+              </div>
+              <div className="mt-2 pt-2 border-t border-amber-500/15 flex items-center justify-between text-xs text-muted-foreground">
+                <span className="truncate">{demoStats.totalDemoAccounts} demo accounts created</span>
+                <Badge variant="outline" className="text-[10px] h-5 px-1.5 border-amber-500/30 text-amber-500 bg-amber-500/10 font-semibold">
+                  Virtual Chips
+                </Badge>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className={`border-border/60 transition-colors ${
+            activeStats.netProfit > 0
+              ? "border-emerald-500/40 bg-emerald-500/[0.04]"
+              : activeStats.netProfit < 0
+              ? "border-rose-500/40 bg-rose-500/[0.04]"
+              : ""
+          }`}>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                House Net P&L ({statsPeriod === "24h" ? "24h" : statsPeriod === "7d" ? "7d" : statsPeriod === "30d" ? "30d" : "All"})
+              </CardTitle>
+              {activeStats.netProfit > 0 ? (
+                <TrendingUp className="w-4 h-4 text-emerald-500" />
+              ) : activeStats.netProfit < 0 ? (
+                <TrendingDown className="w-4 h-4 text-rose-500" />
+              ) : (
+                <Scale className="w-4 h-4 text-muted-foreground" />
+              )}
+            </CardHeader>
+            <CardContent>
+              <div className={`text-2xl font-bold font-mono tracking-tight ${
+                activeStats.netProfit > 0
+                  ? "text-emerald-500"
+                  : activeStats.netProfit < 0
+                  ? "text-rose-500"
+                  : "text-foreground"
+              }`}>
+                {activeStats.netProfit > 0
+                  ? `+₹${activeStats.netProfit.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                  : activeStats.netProfit < 0
+                  ? `-₹${Math.abs(activeStats.netProfit).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                  : "₹0.00"}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1.5">
+                <span className={`inline-block w-2 h-2 rounded-full ${
+                  activeStats.netProfit > 0 ? "bg-emerald-500" : activeStats.netProfit < 0 ? "bg-rose-500" : "bg-slate-400"
+                }`} />
+                {activeStats.netProfit > 0
+                  ? `House Profit (+${activeStats.marginPercentage}%)`
+                  : activeStats.netProfit < 0
+                  ? `House Loss (-${activeStats.marginPercentage}%)`
+                  : "Break-even (₹0.00 net)"}
               </p>
             </CardContent>
           </Card>
@@ -295,6 +473,251 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
         </div>
+
+        {/* Dedicated House Financial Ledger & Profit/Loss Analytics Card */}
+        <Card className="border-border/70 shadow-sm overflow-hidden">
+          <CardHeader className="pb-3 border-b border-border/40 bg-muted/20">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className={`p-1.5 rounded-md ${
+                    activeStats.netProfit > 0
+                      ? "bg-emerald-500/10 text-emerald-500"
+                      : activeStats.netProfit < 0
+                      ? "bg-rose-500/10 text-rose-500"
+                      : "bg-primary/10 text-primary"
+                  }`}>
+                    {activeStats.netProfit > 0 ? (
+                      <TrendingUp className="w-4 h-4" />
+                    ) : activeStats.netProfit < 0 ? (
+                      <TrendingDown className="w-4 h-4" />
+                    ) : (
+                      <Scale className="w-4 h-4" />
+                    )}
+                  </div>
+                  <CardTitle className="text-base sm:text-lg font-bold">
+                    House Financial Ledger & Profit/Loss Analytics
+                  </CardTitle>
+                </div>
+                <CardDescription className="text-xs mt-0.5">
+                  Real-time audit of total bets wagered, winner payouts settled, and net house profit or loss up to date.
+                </CardDescription>
+              </div>
+
+              {/* Timeframe Filter Tabs */}
+              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-muted/80 border border-border/60 self-start md:self-auto overflow-x-auto max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setStatsPeriod("24h")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                    statsPeriod === "24h"
+                      ? "bg-background text-foreground shadow-xs border border-border/80"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Daily (24h)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsPeriod("7d")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+                    statsPeriod === "7d"
+                      ? "bg-background text-foreground shadow-xs border border-border/80"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Weekly (7d)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsPeriod("30d")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+                    statsPeriod === "30d"
+                      ? "bg-background text-foreground shadow-xs border border-border/80"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Monthly (30d)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsPeriod("all")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+                    statsPeriod === "all"
+                      ? "bg-background text-foreground shadow-xs border border-border/80"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  All Time
+                </button>
+              </div>
+            </div>
+          </CardHeader>
+
+          <CardContent className="pt-5 space-y-4">
+            {/* Primary Net Profit / Loss Banner */}
+            <div className={`rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border ${
+              activeStats.netProfit > 0
+                ? "bg-gradient-to-r from-emerald-500/15 via-emerald-500/5 to-transparent border-emerald-500/30"
+                : activeStats.netProfit < 0
+                ? "bg-gradient-to-r from-rose-500/15 via-rose-500/5 to-transparent border-rose-500/30"
+                : "bg-muted/40 border-border/60"
+            }`}>
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Badge className={`border text-xs px-2.5 py-0.5 font-bold ${
+                    activeStats.netProfit > 0
+                      ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/40"
+                      : activeStats.netProfit < 0
+                      ? "bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-500/40"
+                      : "bg-slate-500/20 text-slate-600 dark:text-slate-400 border-slate-500/40"
+                  }`}>
+                    <span className={`w-2 h-2 rounded-full mr-1.5 ${
+                      activeStats.netProfit > 0 ? "bg-emerald-500 animate-pulse" : activeStats.netProfit < 0 ? "bg-rose-500 animate-pulse" : "bg-slate-400"
+                    }`} />
+                    {activeStats.netProfit > 0
+                      ? `HOUSE PROFIT (+${activeStats.marginPercentage}% MARGIN)`
+                      : activeStats.netProfit < 0
+                      ? `HOUSE LOSS (-${activeStats.marginPercentage}% MARGIN)`
+                      : "BREAK-EVEN (0.0% MARGIN)"}
+                  </Badge>
+
+                  <span className="text-xs text-muted-foreground font-medium">
+                    Filter: {statsPeriod === "24h" ? "Last 24 Hours (Daily)" : statsPeriod === "7d" ? "Last 7 Days (Weekly)" : statsPeriod === "30d" ? "Last 30 Days (Monthly)" : "Up to Date (All Historical Rounds)"}
+                  </span>
+                </div>
+
+                <div className={`text-3xl sm:text-4xl font-black font-mono tracking-tight ${
+                  activeStats.netProfit > 0
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : activeStats.netProfit < 0
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-foreground"
+                }`}>
+                  {activeStats.netProfit > 0
+                    ? `+₹${activeStats.netProfit.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                    : activeStats.netProfit < 0
+                    ? `-₹${Math.abs(activeStats.netProfit).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                    : "₹0.00"}
+                </div>
+
+                <p className="text-xs text-muted-foreground max-w-2xl">
+                  {activeStats.netProfit > 0
+                    ? `House has generated ₹${activeStats.netProfit.toLocaleString("en-IN")} in retained profit after settling all player winning payouts.`
+                    : activeStats.netProfit < 0
+                    ? `Player payouts exceeded total bet pools by ₹${Math.abs(activeStats.netProfit).toLocaleString("en-IN")}. Adjust minimum profit settings in Auto Mode to guarantee house margins.`
+                    : "Bet amounts collected matched payouts exactly or no settled rounds occurred in this timeframe."}
+                </p>
+              </div>
+
+              {/* Quick Actions / Link */}
+              <div className="flex items-center gap-2 self-start md:self-center shrink-0">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => router.push("/game-panel")}
+                  className="text-xs gap-1.5 border-primary/30 hover:bg-primary/10 font-semibold"
+                >
+                  <Gamepad2 className="w-3.5 h-3.5 text-primary" />
+                  Control Auto Profit
+                </Button>
+              </div>
+            </div>
+
+            {/* 3 Supporting Metric Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div className="rounded-xl border border-border/60 bg-card/60 p-3.5">
+                <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center justify-between">
+                  <span>Total Bets Inflow</span>
+                  <ArrowDownRight className="w-3.5 h-3.5 text-sky-500" />
+                </div>
+                <div className="text-xl font-bold font-mono mt-1 text-sky-600 dark:text-sky-400">
+                  ₹{activeStats.totalBets.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Gross player wagers across {activeStats.totalBetsCount} bets
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border/60 bg-card/60 p-3.5">
+                <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center justify-between">
+                  <span>Total Winnings Paid Out</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-amber-500" />
+                </div>
+                <div className="text-xl font-bold font-mono mt-1 text-amber-600 dark:text-amber-400">
+                  ₹{activeStats.totalPayout.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Settled payouts distributed to winning players
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border/60 bg-card/60 p-3.5">
+                <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center justify-between">
+                  <span>Settled Rounds & Activity</span>
+                  <Receipt className="w-3.5 h-3.5 text-indigo-500" />
+                </div>
+                <div className="text-xl font-bold font-mono mt-1 text-indigo-600 dark:text-indigo-400">
+                  {activeStats.totalRounds} Rounds
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  {activeStats.uniquePlayersCount} active betting player{activeStats.uniquePlayersCount === 1 ? "" : "s"}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Dedicated Demo Mode Sandbox Live Status Card */}
+        <Card className="border-amber-500/30 bg-gradient-to-r from-amber-500/[0.06] via-amber-500/[0.02] to-transparent overflow-hidden shadow-xs">
+          <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
+                <Gamepad2 className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-semibold text-sm sm:text-base text-foreground">
+                    Demo Mode Sandbox Activity
+                  </h3>
+                  <Badge className={`text-[10px] px-2 py-0.5 font-bold ${
+                    demoStats.activeDemoPlayers > 0
+                      ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                      : "bg-muted text-muted-foreground border-border"
+                  }`}>
+                    <span className={`w-1.5 h-1.5 rounded-full mr-1 ${
+                      demoStats.activeDemoPlayers > 0 ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                    }`} />
+                    {demoStats.activeDemoPlayers > 0 ? `${demoStats.activeDemoPlayers} Playing Now` : "0 Currently Playing"}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Prospective players test the mobile game using virtual trial chips (₹10,000 refillable). Demo bets are segregated from registered player wallets and real house ledger profit/loss.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4 shrink-0 sm:border-l sm:border-border/60 sm:pl-5">
+              <div className="text-left sm:text-right">
+                <span className="text-[11px] text-muted-foreground block uppercase tracking-wider font-semibold">
+                  Demo Accounts
+                </span>
+                <span className="text-lg font-bold font-mono text-amber-500">
+                  {demoStats.totalDemoAccounts} Total
+                </span>
+              </div>
+              <div className="text-left sm:text-right">
+                <span className="text-[11px] text-muted-foreground block uppercase tracking-wider font-semibold">
+                  Active Players
+                </span>
+                <span className="text-lg font-bold font-mono text-emerald-500">
+                  {demoStats.activeDemoPlayers} Live
+                </span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Players Table Card */}
         <Card className="border-border/60">

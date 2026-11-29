@@ -71,6 +71,7 @@ export interface GameState {
   syncServerState: (userId?: string) => Promise<void>;
   placeBet: () => Promise<boolean>;
   rollWithResults: (serverDice: number[]) => void;
+  updateRollingResults: (serverDice: number[]) => void;
   onDiceLanded: (index: number) => void;
   setGameState: (state: 'idle' | 'rolling' | 'landing' | 'landed' | 'done') => void;
   toggleSound: () => void;
@@ -143,9 +144,17 @@ export const useGameStore = create<GameState>((set, get) => ({
         const incomingPhase = d.phase as ServerGamePhase;
         const incomingDice = Array.isArray(d.diceResults) ? d.diceResults.map(Number) : [1, 2, 3, 4, 5, 6];
 
-        // 1. If server moved to ROLLING from BETTING_OPEN, trigger 3D roll with server's dice outcome!
-        if (incomingPhase === 'ROLLING' && prevServerPhase !== 'ROLLING') {
-          get().rollWithResults(incomingDice);
+        // 1. If server is in ROLLING phase, trigger roll or update target dice if changed mid-roll (admin override)
+        if (incomingPhase === 'ROLLING') {
+          if (prevServerPhase !== 'ROLLING') {
+            get().rollWithResults(incomingDice);
+          } else {
+            const currentResults = get().results;
+            const hasChanged = incomingDice.some((val: number, idx: number) => val !== currentResults[idx]);
+            if (hasChanged) {
+              get().updateRollingResults(incomingDice);
+            }
+          }
         }
 
         // 2. If server moved back to BETTING_OPEN (new round), reset local rolling state to idle & auto-close modal
@@ -254,6 +263,14 @@ export const useGameStore = create<GameState>((set, get) => ({
       diceResults: newDiceResults,
       score: null,
       rollCount: get().rollCount + 1,
+    });
+  },
+
+  updateRollingResults: (serverDice: number[]) => {
+    const newDiceResults = serverDice.map((val, idx) => ({ id: idx, value: val }));
+    set({
+      results: serverDice,
+      diceResults: newDiceResults,
     });
   },
 

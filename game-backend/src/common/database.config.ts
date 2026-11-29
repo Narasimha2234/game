@@ -28,6 +28,15 @@ export function customDnsLookup(hostname: string, options: any, callback: any) {
 export const dbConfig = (): TypeOrmModuleOptions => {
     const dbUrl = process.env.SUPABASE_DB_URL || process.env.DATABASE_URL || null;
 
+    const poolConfig = {
+        max: 10,
+        idleTimeoutMillis: 15000,
+        connectionTimeoutMillis: 10000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
+        lookup: customDnsLookup,
+    };
+
     if (dbUrl) {
         // Use single DATABASE_URL / SUPABASE_DB_URL if provided (recommended for Supabase)
         return {
@@ -36,10 +45,12 @@ export const dbConfig = (): TypeOrmModuleOptions => {
             ssl: { rejectUnauthorized: false } as any,
             extra: {
                 ssl: { rejectUnauthorized: false },
-                lookup: customDnsLookup,
+                ...poolConfig,
             },
             autoLoadEntities: true,
             synchronize: true,
+            retryAttempts: 10,
+            retryDelay: 3000,
         } as TypeOrmModuleOptions;
     }
 
@@ -55,9 +66,11 @@ export const dbConfig = (): TypeOrmModuleOptions => {
         ssl: isSupabase ? ({ rejectUnauthorized: false } as any) : undefined,
         extra: {
             ...(isSupabase ? { ssl: { rejectUnauthorized: false } } : {}),
-            lookup: customDnsLookup,
+            ...poolConfig,
         },
         autoLoadEntities: true,
         synchronize: true,
+        retryAttempts: 10,
+        retryDelay: 3000,
     };
 };

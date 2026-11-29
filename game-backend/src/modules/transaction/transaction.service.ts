@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { UserService } from "../user/user.service.js";
@@ -6,6 +6,8 @@ import { Transaction, WalletTransactionStatus, WalletTransactionType } from "./e
 
 @Injectable()
 export class TransactionService {
+    private readonly logger = new Logger(TransactionService.name);
+
     constructor(
         @InjectRepository(Transaction)
         private readonly transactionRepository: Repository<Transaction>,
@@ -154,18 +156,89 @@ export class TransactionService {
     }
 
     async getUserTransactions(userId: string, includeHidden: boolean = false) {
-        const user = await this.userService.getUserById(userId);
+        let user: any;
+        try {
+            user = await this.userService.getUserById(userId);
+        } catch (err: any) {
+            if (err?.code === "ECONNRESET" || err?.message?.includes("ECONNRESET")) {
+                this.logger.warn(`ECONNRESET fetching user for transactions, retrying...`);
+                await new Promise((r) => setTimeout(r, 400));
+                user = await this.userService.getUserById(userId);
+            } else {
+                throw err;
+            }
+        }
 
         const whereCondition: any = { user: { id: user.id } };
         if (!includeHidden) {
             whereCondition.isHidden = false;
         }
 
-        const transactions = await this.transactionRepository.find({
-            where: whereCondition,
-            relations: { user: true },
-            order: { createdAt: "DESC" },
-        });
+        let transactions: Transaction[] = [];
+        try {
+            transactions = await this.transactionRepository.find({
+                where: whereCondition,
+                relations: { user: true },
+                order: { createdAt: "DESC" },
+            });
+        } catch (err: any) {
+            if (err?.code === "ECONNRESET" || err?.message?.includes("ECONNRESET") || err?.code === "57P01") {
+                this.logger.warn(`ECONNRESET fetching transactions for user ${userId}, retrying...`);
+                await new Promise((r) => setTimeout(r, 500));
+                transactions = await this.transactionRepository.find({
+                    where: whereCondition,
+                    relations: { user: true },
+                    order: { createdAt: "DESC" },
+                });
+            } else {
+                throw err;
+            }
+        }
+
+        // If demo user has no transactions yet, seed the initial welcome virtual chips transaction
+        if (transactions.length === 0 && user.email?.startsWith("demo_")) {
+            try {
+                const initialDemoTx = await this.createTransaction(
+                    user.id,
+                    WalletTransactionType.DEPOSIT,
+                    user.walletBalance || 10000,
+                    "Demo Mode Trial Chips Credited (Virtual Play)",
+                    false,
+                );
+                return [{
+                    id: initialDemoTx.id,
+                    type: initialDemoTx.type,
+                    amount: initialDemoTx.amount,
+                    status: initialDemoTx.status,
+                    note: initialDemoTx.note,
+                    isHidden: initialDemoTx.isHidden,
+                    createdAt: initialDemoTx.createdAt,
+                    user: {
+                        id: user.id,
+                        name: user.name,
+                        mobile: user.mobile,
+                        walletBalance: user.walletBalance,
+                    },
+                }];
+            } catch (seedErr) {
+                this.logger.warn(`Could not seed initial demo transaction: ${seedErr}`);
+                return [{
+                    id: `demo-init-${user.id}`,
+                    type: "deposit",
+                    amount: user.walletBalance || 10000,
+                    status: "completed",
+                    note: "Demo Mode Trial Chips Credited (Virtual Play)",
+                    isHidden: false,
+                    createdAt: new Date().toISOString(),
+                    user: {
+                        id: user.id,
+                        name: user.name,
+                        mobile: user.mobile,
+                        walletBalance: user.walletBalance,
+                    },
+                }];
+            }
+        }
 
         return transactions.map((transaction) => ({
             id: transaction.id,

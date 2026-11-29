@@ -70,14 +70,17 @@ api.interceptors.response.use(
 
       return new Promise(async (resolve, reject) => {
         try {
-          // Try refresh endpoint. If backend uses cookie-based refresh, no body needed.
           const refreshToken = typeof window !== "undefined" ? localStorage.getItem("refreshToken") : null;
           const userId = typeof window !== "undefined" ? localStorage.getItem("userId") : null;
 
-          const response = await api.post(
-            "/auth/refresh",
-            refreshToken ? { userId, refreshToken } : { userId },
-            { skipAuthRefresh: true } as any
+          if (!refreshToken) {
+            throw new Error("No refresh token available");
+          }
+
+          const response = await axios.post(
+            `${apiBase}/auth/refresh`,
+            { userId: userId || undefined, refreshToken },
+            { headers: { "Content-Type": "application/json" } }
           );
 
           const newAccessToken = response.data?.accessToken;

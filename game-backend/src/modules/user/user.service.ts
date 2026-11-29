@@ -144,9 +144,11 @@ export class UserService implements OnModuleInit {
     }
 
     public async getAllUsers(): Promise<User[]> {
-        return this.userRepository.find({
+        const users = await this.userRepository.find({
             order: { createdAt: "DESC" },
         });
+        // Filter out demo practice accounts so admin dashboard displays real registered players only
+        return users.filter((u) => !u.email?.startsWith("demo_"));
     }
 
     public async getUserById(userId: string): Promise<User> {
@@ -269,5 +271,75 @@ export class UserService implements OnModuleInit {
             this.logger.error(`Error validating session for user ${userId}`, err instanceof Error ? err.stack : undefined);
             return true;
         }
+    }
+
+    public async findOrCreateDemoUser(deviceId?: string): Promise<User> {
+        const cleanId = (deviceId || "demo_device").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
+        const demoEmail = `demo_${cleanId}@goodgudi.demo`;
+
+        let user = await this.userRepository.findOne({
+            where: { email: demoEmail },
+        });
+
+        if (!user) {
+            const dummyPassword = await bcrypt.hash("demopassword123", 10);
+            const shortSuffix = cleanId.slice(-4).toUpperCase();
+            user = this.userRepository.create({
+                name: `Demo Player ${shortSuffix}`,
+                email: demoEmail,
+                mobile: null,
+                password: dummyPassword,
+                role: UserRole.USER,
+                walletBalance: 10000,
+                isActive: true,
+                activeDeviceId: cleanId,
+            });
+            user = await this.userRepository.save(user);
+            this.logger.log(`Created new demo user: ${user.name} (${user.id}) for device: ${cleanId}`);
+        } else {
+            // If demo player has less than 1000 chips, refill to 10000 on fresh demo entry
+            if (user.walletBalance < 1000) {
+                user.walletBalance = 10000;
+                await this.userRepository.save(user);
+                this.logger.log(`Refilled demo chips for ${user.name} (${user.id}) to ₹10,000`);
+            }
+        }
+
+        return user;
+    }
+
+    public async refillDemoUser(userId: string): Promise<number> {
+        const user = await this.getUserById(userId);
+        if (!user.email?.startsWith("demo_")) {
+            throw new BadRequestException("Only demo accounts can be refilled with virtual chips");
+        }
+        user.walletBalance = 10000;
+        await this.userRepository.save(user);
+        this.logger.log(`Refilled demo user ${user.name} balance to ₹10,000`);
+        return 10000;
+    }
+
+    public async getDemoStats(): Promise<{
+        activeDemoPlayers: number;
+        totalDemoAccounts: number;
+    }> {
+        const threshold = new Date(Date.now() - 60 * 1000);
+
+        const totalDemoAccounts = await this.userRepository
+            .createQueryBuilder("user")
+            .where("user.email LIKE :demoPrefix", { demoPrefix: "demo_%" })
+            .getCount();
+
+        const activeDemoPlayers = await this.userRepository
+            .createQueryBuilder("user")
+            .where("user.email LIKE :demoPrefix", { demoPrefix: "demo_%" })
+            .andWhere("user.lastActiveAt >= :threshold", { threshold })
+            .andWhere("user.activeSessionId IS NOT NULL")
+            .getCount();
+
+        return {
+            activeDemoPlayers,
+            totalDemoAccounts,
+        };
     }
 }

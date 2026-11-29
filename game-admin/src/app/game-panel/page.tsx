@@ -25,6 +25,8 @@ import {
   RefreshCw,
   Eye,
   TrendingUp,
+  TrendingDown,
+  Scale,
   AlertCircle,
   ChevronLeft,
   ChevronRight,
@@ -151,11 +153,40 @@ export default function GamePanelPage() {
   // History of rounds from backend
   const [history, setHistory] = useState<RoundHistory[]>([]);
 
+  // House P&L Stats for Control Room
+  const [panelHouseStats, setPanelHouseStats] = useState<any>(null);
+  const [panelPeriod, setPanelPeriod] = useState<"24h" | "7d" | "30d" | "all">("24h");
+
   useEffect(() => {
     if (!loading && !isAuthenticated) {
       router.replace("/login");
     }
   }, [loading, isAuthenticated, router]);
+
+  // Periodic House Stats sync (every 5 seconds)
+  useEffect(() => {
+    const fetchStats = async () => {
+      try {
+        const res = await api.get("/api/game/house-stats");
+        if (res.data?.success && res.data?.data) {
+          setPanelHouseStats(res.data.data);
+        }
+      } catch (e) {
+        // ignore
+      }
+    };
+    fetchStats();
+    const statsInterval = setInterval(fetchStats, 5000);
+    return () => clearInterval(statsInterval);
+  }, []);
+
+  const panelActiveStats = panelHouseStats?.periods?.[panelPeriod] || panelHouseStats?.summary || {
+    totalBets: 0,
+    totalPayout: 0,
+    netProfit: 0,
+    isProfit: true,
+    marginPercentage: 0,
+  };
 
   // Sync with live server state every 1 second
   useEffect(() => {
@@ -288,7 +319,8 @@ export default function GamePanelPage() {
     if (isNaN(val) || val <= 0) {
       handleSetMinProfit(null);
     } else {
-      const clamped = Math.min(95, Math.max(1, Math.round(val)));
+      // Allow any percentage from 0.01% up to 95%
+      const clamped = Math.min(95, Math.max(0.01, parseFloat(val.toFixed(2))));
       handleSetMinProfit(clamped);
     }
   };
@@ -345,6 +377,19 @@ export default function GamePanelPage() {
       setServerPresetDice(outcome);
     } catch (err: any) {
       console.error("Failed to set dice to face:", err);
+    }
+  };
+
+  // Revert / clear manual dice to auto mode
+  const handleClearManualDice = async () => {
+    setActionLoading(true);
+    try {
+      await api.post("/api/game/control", { clearManualDice: true });
+      setServerPresetDice(null);
+    } catch (err: any) {
+      alert(err.response?.data?.message || "Failed to revert to auto mode");
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -480,8 +525,14 @@ export default function GamePanelPage() {
                 <span className="sm:hidden">Dashboard</span>
               </Button>
 
-              {/* Mobile-only compact Round & Phase Chip */}
+              {/* Mobile-only compact Round & Demo Chip */}
               <div className="flex md:hidden items-center gap-2">
+                {(panelHouseStats?.demoStats?.activeDemoPlayers || 0) > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 flex items-center gap-1.5 shadow-2xs text-[10px] font-bold text-amber-800">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>{panelHouseStats.demoStats.activeDemoPlayers} Demo</span>
+                  </div>
+                )}
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 flex items-center gap-2 shadow-2xs">
                   <span className="text-[9px] uppercase font-bold tracking-wider text-slate-500">ROUND</span>
                   <span className="text-xs font-extrabold text-indigo-700 font-mono">#{roundNumber}</span>
@@ -536,6 +587,91 @@ export default function GamePanelPage() {
 
           {/* Desktop Right Live Status Indicators */}
           <div className="hidden md:flex items-center gap-3 shrink-0">
+            {/* Live Demo Players Status Badge */}
+            <div
+              title="Active Demo Players currently exploring the game in Demo Mode"
+              className="border rounded-xl px-3 py-1.5 flex items-center gap-2.5 transition-all select-none shadow-2xs bg-amber-50/80 border-amber-200 text-amber-900"
+            >
+              <div className="p-1 rounded-md bg-amber-500 text-white">
+                <Gamepad2 className="w-3.5 h-3.5" />
+              </div>
+              <div>
+                <div className="text-[10px] uppercase font-bold tracking-wider text-amber-700">
+                  DEMO USERS
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold font-mono leading-none text-amber-900 flex items-center gap-1.5">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      (panelHouseStats?.demoStats?.activeDemoPlayers || 0) > 0
+                        ? "bg-emerald-500 animate-pulse"
+                        : "bg-slate-400"
+                    }`}
+                  />
+                  {panelHouseStats?.demoStats?.activeDemoPlayers || 0} ACTIVE
+                  <span className="text-[10px] font-normal text-amber-700">
+                    ({panelHouseStats?.demoStats?.totalDemoAccounts || 0} total)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive House P&L Badge */}
+            {panelHouseStats && (
+              <div
+                onClick={() =>
+                  setPanelPeriod((prev) =>
+                    prev === "24h" ? "7d" : prev === "7d" ? "30d" : prev === "30d" ? "all" : "24h"
+                  )
+                }
+                title="Click to toggle timeframe (24h / 7d / 30d / All Time)"
+                className={`cursor-pointer border rounded-xl px-3 py-1.5 flex items-center gap-2.5 transition-all hover:opacity-95 select-none shadow-2xs ${
+                  panelActiveStats.netProfit > 0
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                    : panelActiveStats.netProfit < 0
+                    ? "bg-rose-50 border-rose-300 text-rose-900"
+                    : "bg-slate-50 border-slate-200 text-slate-800"
+                }`}
+              >
+                <div
+                  className={`p-1 rounded-md text-white ${
+                    panelActiveStats.netProfit > 0
+                      ? "bg-emerald-600"
+                      : panelActiveStats.netProfit < 0
+                      ? "bg-rose-600"
+                      : "bg-slate-500"
+                  }`}
+                >
+                  {panelActiveStats.netProfit > 0 ? (
+                    <TrendingUp className="w-3.5 h-3.5" />
+                  ) : panelActiveStats.netProfit < 0 ? (
+                    <TrendingDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <Scale className="w-3.5 h-3.5" />
+                  )}
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold tracking-wider opacity-75">
+                    HOUSE P&L ({panelPeriod === "24h" ? "24H" : panelPeriod === "7d" ? "7D" : panelPeriod === "30d" ? "30D" : "ALL"})
+                  </div>
+                  <div
+                    className={`text-xs sm:text-sm font-extrabold font-mono leading-none ${
+                      panelActiveStats.netProfit > 0
+                        ? "text-emerald-700"
+                        : panelActiveStats.netProfit < 0
+                        ? "text-rose-700"
+                        : "text-slate-700"
+                    }`}
+                  >
+                    {panelActiveStats.netProfit > 0
+                      ? `+₹${panelActiveStats.netProfit.toLocaleString("en-IN")}`
+                      : panelActiveStats.netProfit < 0
+                      ? `-₹${Math.abs(panelActiveStats.netProfit).toLocaleString("en-IN")}`
+                      : "₹0"}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-1.5 flex items-center gap-4 shadow-2xs">
               <div>
                 <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500">ACTIVE ROUND</div>
@@ -748,7 +884,7 @@ export default function GamePanelPage() {
                         )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Optional: In Auto Mode, the engine calculates results so the game guarantees at least this profit % from the round's total bets, while rewarding winning players whenever possible.
+                        Optional: In Auto Mode, the engine calculates results so the game guarantees at least this profit % (from 0.1% to 95%) from the round's total bets, while rewarding winning players whenever possible.
                       </p>
                     </div>
                   </div>
@@ -772,14 +908,14 @@ export default function GamePanelPage() {
                     >
                       Off (Random)
                     </Button>
-                    {[10, 20, 30, 40, 50].map((pct) => (
+                    {[0.1, 0.5, 1, 5, 10, 20, 30, 50].map((pct) => (
                       <Button
                         key={pct}
                         size="sm"
                         variant="outline"
                         disabled={profitSaving}
                         onClick={() => handleSetMinProfit(pct)}
-                        className={`text-xs h-9 px-3 font-bold transition-all ${
+                        className={`text-xs h-9 px-2.5 font-bold transition-all ${
                           minProfitPercentage === pct
                             ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
                             : "bg-white text-slate-700 border-slate-300 hover:bg-emerald-50 hover:text-emerald-700"
@@ -795,10 +931,10 @@ export default function GamePanelPage() {
                     <div className="relative w-36">
                       <Input
                         type="number"
-                        min={1}
+                        min={0.01}
                         max={95}
-                        step={1}
-                        placeholder="Custom %"
+                        step="any"
+                        placeholder="e.g. 0.1 or 20"
                         value={customProfitInput}
                         onChange={(e) => setCustomProfitInput(e.target.value)}
                         className="h-9 pr-7 text-xs font-bold text-slate-800 bg-white"
@@ -850,9 +986,18 @@ export default function GamePanelPage() {
                           <div className="text-slate-600 mt-0.5">
                             Round Pool: <strong className="font-mono text-slate-900">₹{totalBetPool.toLocaleString()}</strong>
                             <span className="mx-1.5 text-slate-300">|</span>
-                            Target House Profit: <strong className="font-mono text-emerald-700">≥ ₹{Math.round(totalBetPool * (minProfitPercentage / 100)).toLocaleString()} ({minProfitPercentage}%)</strong>
+                            Target House Profit:{" "}
+                            <strong className="font-mono text-emerald-700">
+                              ≥ ₹{((totalBetPool * minProfitPercentage) / 100) >= 1
+                                ? Math.round((totalBetPool * minProfitPercentage) / 100).toLocaleString()
+                                : ((totalBetPool * minProfitPercentage) / 100).toFixed(2)}{" "}
+                              ({minProfitPercentage}%)
+                            </strong>
                             <span className="mx-1.5 text-slate-300">|</span>
-                            Allowed Winner Payouts: <strong className="font-mono text-indigo-700">≤ ₹{Math.round(totalBetPool * (1 - minProfitPercentage / 100)).toLocaleString()}</strong>
+                            Allowed Winner Payouts:{" "}
+                            <strong className="font-mono text-indigo-700">
+                              ≤ ₹{Math.max(0, Math.floor(totalBetPool - (totalBetPool * minProfitPercentage) / 100)).toLocaleString()}
+                            </strong>
                           </div>
                         </div>
                       ) : (
@@ -880,11 +1025,22 @@ export default function GamePanelPage() {
               <div className="flex items-center gap-2">
                 <Users className="w-5 h-5 text-indigo-600" />
                 <div>
-                  <CardTitle className="text-sm font-bold text-slate-800 uppercase tracking-wider">
-                    Live Player Betting Pools (Round #{roundNumber})
+                  <CardTitle className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2 flex-wrap">
+                    <span>Live Player Betting Pools (Round #{roundNumber})</span>
+                    {isRolling ? (
+                      <Badge className="bg-amber-600 hover:bg-amber-600 text-white font-black text-[10px] uppercase shadow-2xs animate-pulse">
+                        🔒 BETS LOCKED ({timeLeft}S ROLLING)
+                      </Badge>
+                    ) : (
+                      <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white font-black text-[10px] uppercase shadow-2xs">
+                        ACCEPTING BETS ({timeLeft}S)
+                      </Badge>
+                    )}
                   </CardTitle>
                   <p className="text-xs text-slate-500 font-normal">
-                    Real-time player distribution across all 6 faces — analyze live bets to stage manual dice
+                    {isRolling
+                      ? `Final pools locked! Select any face or preset below to set the outcome in the next ${timeLeft}s, or do nothing to auto-settle.`
+                      : "Real-time player distribution across all 6 faces — analyze live bets to stage manual dice"}
                   </p>
                 </div>
               </div>
@@ -892,6 +1048,12 @@ export default function GamePanelPage() {
                 <span className="text-xs text-slate-500 block">Total Pool Placed</span>
                 <strong className="text-emerald-700 font-mono text-base font-black">₹{totalBetPool.toLocaleString()}</strong>
                 <span className="text-[11px] text-slate-500 ml-1 font-medium">({totalBettors} active bets)</span>
+                {(panelHouseStats?.demoStats?.activeDemoPlayers || 0) > 0 && (
+                  <span className="text-[10px] text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full ml-1.5 font-bold inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    {panelHouseStats.demoStats.activeDemoPlayers} Demo Active
+                  </span>
+                )}
               </div>
             </CardHeader>
             <CardContent className="p-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
@@ -1001,41 +1163,91 @@ export default function GamePanelPage() {
 
             <CardContent className="p-5 flex flex-col gap-6">
               {/* Status Banner */}
-              {gameMode === "MANUAL" && (
-                <div className={`w-full px-4 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
-                  serverPresetDice
+              <div
+                className={`w-full px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs transition-all ${
+                  isRolling
+                    ? serverPresetDice
+                      ? "bg-emerald-950/10 border-emerald-500 text-emerald-950 shadow-xs ring-1 ring-emerald-400"
+                      : "bg-amber-500/10 border-amber-400 text-amber-950 animate-pulse"
+                    : serverPresetDice
                     ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                    : "bg-amber-50 border-amber-300 text-amber-900"
-                }`}>
-                  <div className="flex items-center gap-2">
-                    {serverPresetDice ? (
-                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    : "bg-slate-50 border-slate-200 text-slate-700"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 flex-1 min-w-[280px]">
+                  {isRolling ? (
+                    serverPresetDice ? (
+                      <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
                     ) : (
-                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                    )}
-                    <div>
-                      <strong>
-                        {serverPresetDice
-                          ? `Configured Outcome for Round #${roundNumber}:`
-                          : "Manual Mode Ready:"}
-                      </strong>{" "}
-                      {serverPresetDice ? (
-                        <span className="font-mono font-bold text-emerald-700">
-                          [{serverPresetDice.map((d) => DICE_FACES.find((f) => f.id === d)?.name || d).join(", ")}] — Active!
+                      <Clock className="w-5 h-5 text-amber-600 shrink-0 animate-spin" />
+                    )
+                  ) : serverPresetDice ? (
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+                  )}
+                  <div>
+                    <div className="font-bold flex items-center gap-1.5">
+                      {isRolling ? (
+                        serverPresetDice ? (
+                          <span className="text-emerald-800 uppercase tracking-wide text-[11px] font-black">
+                            🎯 Live Rolling Override Locked ({timeLeft}s remaining)
+                          </span>
+                        ) : (
+                          <span className="text-amber-800 uppercase tracking-wide text-[11px] font-black">
+                            ⏱️ Rolling Phase Active ({timeLeft}s remaining) — Bets Frozen!
+                          </span>
+                        )
+                      ) : serverPresetDice ? (
+                        <span className="text-emerald-800 uppercase tracking-wide text-[11px] font-bold">
+                          Configured Outcome for Round #{roundNumber}:
                         </span>
                       ) : (
+                        <span className="text-slate-800 font-bold">
+                          Auto Mode Ready (Round #{roundNumber}):
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-xs">
+                      {serverPresetDice ? (
                         <span>
-                          Pick 6 faces below before countdown ends (fallback: auto random if not set).
+                          Settling with:{" "}
+                          <span className="font-mono font-bold text-emerald-700">
+                            [{serverPresetDice.map((d) => DICE_FACES.find((f) => f.id === d)?.name || d).join(", ")}]
+                          </span>
+                        </span>
+                      ) : isRolling ? (
+                        <span className="text-amber-900 font-medium">
+                          Tap any preset or dice faces below to set results now, or <strong>do nothing to fallback to auto mode</strong>.
+                        </span>
+                      ) : (
+                        <span className="text-slate-600">
+                          Set custom results now or wait until rolling time to see frozen bet pools before setting.
                         </span>
                       )}
                     </div>
                   </div>
+                </div>
 
-                  <div className="text-[11px] font-bold text-slate-600">
+                <div className="flex items-center gap-3">
+                  <div className="text-[11px] font-bold text-slate-600 hidden sm:block">
                     Pattern: <strong className="text-indigo-700">{getPatternName(dice)}</strong>
                   </div>
+
+                  {serverPresetDice && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={handleClearManualDice}
+                      disabled={actionLoading}
+                      className="h-7 text-xs border-rose-300 text-rose-700 bg-white hover:bg-rose-50 px-2.5 font-semibold gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3 text-rose-600" />
+                      Fallback to Auto
+                    </Button>
+                  )}
                 </div>
-              )}
+              </div>
 
               {/* 6 LARGE DICE SLOTS RACK */}
               <div className="w-full flex flex-col gap-2">
@@ -1260,6 +1472,19 @@ export default function GamePanelPage() {
 
                   {/* Actions */}
                   <div className="flex items-center gap-2">
+                    {serverPresetDice && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleClearManualDice}
+                        disabled={actionLoading}
+                        className="border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold gap-1.5 text-xs h-9"
+                        title="Revert to auto mode (round will settle with profit algorithm)"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+                        Fallback to Auto
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       onClick={() => handleTriggerAction("roll_now")}
@@ -1373,7 +1598,6 @@ export default function GamePanelPage() {
           </Card>
         </div>
       </main>
-      {/* Stop Game Reason Dialog */}
       <StopGameDialog
         open={isStopModalOpen}
         onOpenChange={setIsStopModalOpen}

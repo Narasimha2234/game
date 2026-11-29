@@ -12,8 +12,14 @@ import {
     ConflictException,
     Get,
     Param,
+    Req,
+    UseGuards,
+    ForbiddenException,
 } from "@nestjs/common";
 import { CreateUserDto, LoginUserDto } from "./dto/create-user.dto.js";
+import { JwtAuthGuard } from "../auth/jwt.guard.js";
+import { RolesGuard } from "../auth/roles.guard.js";
+import { Roles } from "../auth/roles.decorator.js";
 
 @Controller("api/users")
 export class UserController {
@@ -22,6 +28,8 @@ export class UserController {
     constructor(private readonly userService: UserService) {}
 
     @Post()
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
     @HttpCode(HttpStatus.CREATED)
     async createUser(@Body() createUserDto: CreateUserDto) {
         try {
@@ -70,6 +78,8 @@ export class UserController {
     }
 
     @Get()
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
     async getAllUsers() {
         const users = await this.userService.getAllUsers();
         return {
@@ -101,8 +111,24 @@ export class UserController {
         };
     }
 
+    @Get("demo-stats")
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    async getDemoStats() {
+        const stats = await this.userService.getDemoStats();
+        return {
+            success: true,
+            data: stats,
+        };
+    }
+
     @Get(":id/wallet")
-    async getWallet(@Param("id") userId: string) {
+    @UseGuards(JwtAuthGuard)
+    async getWallet(@Req() req: any, @Param("id") userId: string) {
+        const currentUser = req.user;
+        if (currentUser.role !== UserRole.ADMIN && currentUser.sub !== userId) {
+            throw new ForbiddenException("You cannot view wallet details of other users");
+        }
         const wallet = await this.userService.getUserWallet(userId);
         return {
             success: true,
@@ -111,6 +137,8 @@ export class UserController {
     }
 
     @Patch(":id/status")
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
     async updateUserStatus(
         @Param("id") userId: string,
         @Body() body: { isActive?: boolean },
@@ -128,6 +156,8 @@ export class UserController {
     }
 
     @Patch(":id/password")
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
     async resetUserPassword(
         @Param("id") userId: string,
         @Body() body: { password?: string },
@@ -143,6 +173,8 @@ export class UserController {
     }
 
     @Post(":id/unlock-session")
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
     async unlockSession(@Param("id") userId: string) {
         await this.userService.clearActiveSession(userId);
         return {

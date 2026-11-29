@@ -636,6 +636,19 @@ const DiceGrid: React.FC = () => {
 
     if (isNewRoll) {
       startRollAnimation(diceResults);
+    } else if (serverPhase === 'ROLLING') {
+      // Dynamic mid-roll target update if admin updated manual dice during rolling
+      diceResults.forEach((d, idx) => {
+        const a = animStatesRef.current[idx];
+        if (a) {
+          const newTarget = getTargetRotation(d.value);
+          const diffX = newTarget[0] - a.targetRot[0];
+          const diffY = newTarget[1] - a.targetRot[1];
+          const diffZ = newTarget[2] - a.targetRot[2];
+          a.targetRot = newTarget;
+          a.spinRot = [a.spinRot[0] + diffX, a.spinRot[1] + diffY, a.spinRot[2] + diffZ];
+        }
+      });
     } else if (serverPhase === 'BETTING_OPEN' && (prevPhase === 'SETTLED' || prevPhase === 'ROLLING')) {
       // 2. Animate dice collecting back to dealer's hand and disappear
       diceGroupsRef.current.forEach((die, idx) => {

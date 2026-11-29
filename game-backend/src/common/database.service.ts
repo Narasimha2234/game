@@ -10,6 +10,25 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     await this.checkConnection();
+    this.attachPoolErrorHandler();
+  }
+
+  private attachPoolErrorHandler() {
+    try {
+      const driver = this.dataSource.driver as any;
+      const pools = [driver?.master, driver?.pool].filter(Boolean);
+      for (const pool of pools) {
+        if (typeof pool.on === 'function') {
+          pool.on('error', (err: any) => {
+            // Idle clients in pg pool can be disconnected by Supabase or intermediate NATs.
+            // Catching here prevents unhandled exception crashes.
+            this.logger.warn(`Handled idle database pool connection error: ${err?.code || ''} ${err?.message || err}`);
+          });
+        }
+      }
+    } catch (e) {
+      this.logger.warn(`Could not attach pool error handler: ${e}`);
+    }
   }
 
   async onModuleDestroy() {

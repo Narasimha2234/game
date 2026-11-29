@@ -13,7 +13,9 @@ import { Colors } from '../constants/colors';
 
 const Header: React.FC = () => {
   const { soundEnabled, hapticEnabled, toggleSound } = useGameStore();
-  const { walletBalance, refreshWallet } = useAuthStore();
+  const { user, walletBalance, refreshWallet, refillDemoWallet, logout } = useAuthStore();
+
+  const isDemo = !!(user?.isDemo || user?.email?.startsWith('demo_'));
 
   const handleToggleSound = () => {
     if (hapticEnabled && Platform.OS !== 'web') {
@@ -22,11 +24,15 @@ const Header: React.FC = () => {
     toggleSound();
   };
 
-  const handleTapBalance = () => {
+  const handleTapBalance = async () => {
     if (hapticEnabled && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
-    refreshWallet();
+    if (isDemo) {
+      await refillDemoWallet();
+    } else {
+      refreshWallet();
+    }
   };
 
   return (
@@ -40,27 +46,45 @@ const Header: React.FC = () => {
           <View style={styles.titleRow}>
             <Text style={styles.title}>GOOD</Text>
             <Text style={styles.titleAccent}>GUDI</Text>
+            {isDemo && (
+              <View style={styles.demoBadge}>
+                <Text style={styles.demoBadgeText}>DEMO</Text>
+              </View>
+            )}
           </View>
-          <Text style={styles.subtitle}>REAL-TIME DICE GAME</Text>
+          <Text style={styles.subtitle}>
+            {isDemo ? 'PRACTICE MODE • VIRTUAL CHIPS' : 'REAL-TIME DICE GAME'}
+          </Text>
         </View>
       </View>
 
-      {/* Right: Coin Balance Chip & Sound Toggle */}
+      {/* Right: Coin Balance Chip & Controls */}
       <View style={styles.rightSection}>
         {/* Coin Balance Chip */}
         <TouchableOpacity
-          style={styles.balanceChip}
+          style={[styles.balanceChip, isDemo && styles.demoBalanceChip]}
           onPress={handleTapBalance}
           activeOpacity={0.8}
         >
-          <Text style={styles.coinIcon}>🪙</Text>
+          <Text style={styles.coinIcon}>{isDemo ? '🎮' : '🪙'}</Text>
           <Text style={styles.balanceText}>
             {Number(walletBalance).toLocaleString('en-IN')}
           </Text>
-          <View style={styles.plusBtn}>
-            <Text style={styles.plusText}>₹</Text>
+          <View style={[styles.plusBtn, isDemo && styles.demoPlusBtn]}>
+            <Text style={styles.plusText}>{isDemo ? '↻' : '₹'}</Text>
           </View>
         </TouchableOpacity>
+
+        {/* Exit Button for Demo Mode */}
+        {isDemo && (
+          <TouchableOpacity
+            style={styles.exitBtn}
+            onPress={() => logout()}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.exitBtnText}>Exit</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );
@@ -180,6 +204,43 @@ const styles = StyleSheet.create({
   },
   soundIconText: {
     fontSize: 14,
+  },
+  demoBadge: {
+    backgroundColor: '#f59e0b',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    marginLeft: 6,
+  },
+  demoBadgeText: {
+    color: '#000000',
+    fontSize: 9,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  demoBalanceChip: {
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    backgroundColor: 'rgba(30, 27, 20, 0.9)',
+  },
+  demoPlusBtn: {
+    backgroundColor: '#f59e0b',
+  },
+  exitBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exitBtnText: {
+    color: '#f87171',
+    fontSize: 11,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '700',
   },
 });
 

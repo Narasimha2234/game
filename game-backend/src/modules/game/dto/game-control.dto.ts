@@ -5,7 +5,8 @@ export class GameControlDto {
   betTimeSeconds?: number;
   rollTimeSeconds?: number;
   intervalTimeSeconds?: number;
-  manualDice?: number[];
+  manualDice?: number[] | null;
+  clearManualDice?: boolean;
   minProfitPercentage?: number | null;
   stopMessage?: string | null;
   action?: "start" | "stop" | "roll_now" | "next_round";

@@ -29,16 +29,19 @@ const HistoryScreen: React.FC = () => {
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchTransactions = useCallback(async () => {
     if (!user?.id) return;
+    setErrorMsg(null);
     try {
       // Backend automatically excludes isHidden: true transactions for players
       const res = await apiClient.get(`/api/transactions/user/${user.id}`);
       const list = res.data?.data || [];
       setTransactions(list);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load player transactions:', err);
+      setErrorMsg('Unable to load transactions right now. Tap retry or pull down.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -78,6 +81,17 @@ const HistoryScreen: React.FC = () => {
           <Text style={styles.title}>TRANSACTION LOG</Text>
           <Text style={styles.subtitle}>Deposits, withdrawals & game balance history</Text>
         </View>
+
+        {user?.isDemo && (
+          <View style={styles.demoBanner}>
+            <View style={styles.demoBadge}>
+              <Text style={styles.demoBadgeText}>DEMO MODE</Text>
+            </View>
+            <Text style={styles.demoBannerText}>
+              Viewing trial chips history. Virtual chips are for testing and practice only.
+            </Text>
+          </View>
+        )}
 
         <ScrollView
           contentContainerStyle={styles.content}
@@ -122,17 +136,28 @@ const HistoryScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
 
-          {loading ? (
+          {errorMsg ? (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{errorMsg}</Text>
+              <TouchableOpacity onPress={onRefresh} style={styles.retryBtn}>
+                <Text style={styles.retryBtnText}>Tap to Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : loading ? (
             <View style={styles.loadingBox}>
               <ActivityIndicator color={Colors.accent} size="small" />
               <Text style={styles.loadingText}>Loading transactions...</Text>
             </View>
           ) : transactions.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyEmoji}>📜</Text>
-              <Text style={styles.emptyTitle}>No Transactions Yet</Text>
+              <Text style={styles.emptyEmoji}>{user?.isDemo ? '🎮' : '📜'}</Text>
+              <Text style={styles.emptyTitle}>
+                {user?.isDemo ? 'Demo Mode Active' : 'No Transactions Yet'}
+              </Text>
               <Text style={styles.emptyDesc}>
-                Your deposits, withdrawals, and game winnings will appear right here.
+                {user?.isDemo
+                  ? 'Your virtual chips, demo bets, and round results will appear right here.'
+                  : 'Your deposits, withdrawals, and game winnings will appear right here.'}
               </Text>
             </View>
           ) : (
@@ -211,6 +236,37 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: 24,
     paddingVertical: 14,
+  },
+  demoBanner: {
+    marginHorizontal: 20,
+    marginBottom: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.3)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  demoBadge: {
+    backgroundColor: '#f59e0b',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  demoBadgeText: {
+    color: '#000',
+    fontSize: 10,
+    fontWeight: '800',
+    fontFamily: 'Outfit_700Bold',
+  },
+  demoBannerText: {
+    color: '#fbbf24',
+    fontSize: 11,
+    fontFamily: 'Outfit_400Regular',
+    flex: 1,
+    lineHeight: 15,
   },
   title: {
     color: Colors.textPrimary,
@@ -292,6 +348,37 @@ const styles = StyleSheet.create({
     color: '#38bdf8',
     fontSize: 11,
     fontFamily: 'Outfit_500Medium',
+  },
+  errorBox: {
+    padding: 24,
+    borderRadius: 16,
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+    alignItems: 'center',
+    gap: 12,
+    marginVertical: 10,
+  },
+  errorText: {
+    color: '#fca5a5',
+    fontSize: 13,
+    fontFamily: 'Outfit_500Medium',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  retryBtn: {
+    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.4)',
+  },
+  retryBtnText: {
+    color: '#fee2e2',
+    fontSize: 12,
+    fontFamily: 'Outfit_600SemiBold',
+    fontWeight: '600',
   },
   loadingBox: {
     padding: 30,
