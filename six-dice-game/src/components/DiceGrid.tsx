@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import * as ExpoTHREE from 'expo-three';
 import { RoundedBoxGeometry } from 'three-stdlib';
 import { getTargetRotation } from '../game/diceOrientations';
+import { DICE_FACE_ASSETS } from '../constants/diceFaces';
 import { useGameStore } from '../store/gameStore';
 import { useGameAudio } from '../hooks/useGameAudio';
 
@@ -18,16 +19,83 @@ if (typeof document === 'undefined') {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 6 Dice Table Layout: Centered horizontal layout
+// 6 Dice Table Layout: Initial & Random Non-Overlapping Table Scatter Generator
 // ─────────────────────────────────────────────────────────────────────────────
-const DICE_POSITIONS: [number, number, number][] = [
-  [-2.25, 0.0, 0],
-  [-1.35, 0.0, 0],
-  [-0.45, 0.0, 0],
-  [0.45, 0.0, 0],
-  [1.35, 0.0, 0],
-  [2.25, 0.0, 0],
+const INITIAL_DICE_POSITIONS: [number, number, number][] = [
+  [-1.25, 0.58, 0],
+  [0.0, 0.58, 0],
+  [1.25, 0.58, 0],
+  [-1.25, -0.58, 0],
+  [0.0, -0.58, 0],
+  [1.25, -0.58, 0],
 ];
+
+function generateRandomTablePositions(count: number = 6): [number, number, number][] {
+  const minDist = 0.94;
+  const minDistSq = minDist * minDist;
+  const maxX = 1.36;
+  const maxY = 0.82;
+
+  // Shuffle the 6 spacious table sectors so dice scatter differently every round
+  const sectors = [...INITIAL_DICE_POSITIONS];
+  for (let i = sectors.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [sectors[i], sectors[j]] = [sectors[j], sectors[i]];
+  }
+
+  const positions: [number, number, number][] = [];
+
+  for (let i = 0; i < count; i++) {
+    const sector = sectors[i % sectors.length];
+    let bestPos: [number, number, number] = [sector[0], sector[1], 0];
+    let placed = false;
+
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const x = Math.max(-maxX, Math.min(maxX, sector[0] + (Math.random() - 0.5) * 0.56));
+      const y = Math.max(-maxY, Math.min(maxY, sector[1] + (Math.random() - 0.5) * 0.34));
+      const overlaps = positions.some(([px, py]) => {
+        const dx = px - x;
+        const dy = py - y;
+        return dx * dx + dy * dy < minDistSq;
+      });
+      if (!overlaps) {
+        bestPos = [x, y, 0];
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      bestPos = [sector[0], sector[1], 0];
+    }
+    positions.push(bestPos);
+  }
+
+  // Separation pass: guarantee zero overlap between any pair of settled dice
+  for (let iter = 0; iter < 12; iter++) {
+    let adjusted = false;
+    for (let i = 0; i < positions.length; i++) {
+      for (let j = i + 1; j < positions.length; j++) {
+        const dx = positions[j][0] - positions[i][0];
+        const dy = positions[j][1] - positions[i][1];
+        const dist = Math.hypot(dx, dy) || 0.001;
+        if (dist < minDist) {
+          const push = (minDist - dist) * 0.55;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          positions[i][0] = Math.max(-maxX, Math.min(maxX, positions[i][0] - nx * push));
+          positions[i][1] = Math.max(-maxY, Math.min(maxY, positions[i][1] - ny * push));
+          positions[j][0] = Math.max(-maxX, Math.min(maxX, positions[j][0] + nx * push));
+          positions[j][1] = Math.max(-maxY, Math.min(maxY, positions[j][1] + ny * push));
+          adjusted = true;
+        }
+      }
+    }
+    if (!adjusted) break;
+  }
+
+  return positions;
+}
 
 const DELAYS = [0, 80, 160, 50, 130, 210];
 
@@ -42,10 +110,10 @@ function createDieMesh(textures?: THREE.Texture[]): THREE.Group {
   geo.computeVertexNormals();
 
   const bodyMat = new THREE.MeshPhongMaterial({
-    color: 0xffffff,
-    emissive: 0x0a0c1a, // Subtle depth tone so faces never look dull
-    specular: new THREE.Color(0xffffff),
-    shininess: 130, // Modern glossy acrylic finish on rounded edges
+    color: 0xfffdf7,
+    emissive: 0x1a0c06, // Warm lacquered ivory depth
+    specular: new THREE.Color(0xfffbeb),
+    shininess: 140, // High-gloss Channapatna toy-wood finish
   });
   const cube = new THREE.Mesh(geo, bodyMat);
   cube.castShadow = true;
@@ -170,6 +238,8 @@ const DiceGrid: React.FC = () => {
     rollDuration: number;
     settleDuration: number;
     // Dynamic physics / wandering parameters:
+    settledPos: [number, number, number];
+    settledTwistZ: number;
     scatterTarget: [number, number, number];
     wanderFreqX: number;
     wanderFreqZ: number;
@@ -183,7 +253,7 @@ const DiceGrid: React.FC = () => {
   };
 
   const animStatesRef = useRef<Array<AnimState>>(
-    Array.from({ length: 6 }, () => ({
+    Array.from({ length: 6 }, (_, idx) => ({
       targetRot: [0, 0, 0],
       spinRot: [0, 0, 0],
       startTime: 0,
@@ -193,6 +263,8 @@ const DiceGrid: React.FC = () => {
       launchDuration: 850,
       rollDuration: 6400,
       settleDuration: 750,
+      settledPos: INITIAL_DICE_POSITIONS[idx] || [0, 0, 0],
+      settledTwistZ: 0,
       scatterTarget: [0, 0, 0],
       wanderFreqX: 1,
       wanderFreqZ: 1,
@@ -218,14 +290,23 @@ const DiceGrid: React.FC = () => {
 
     const HAND_POS = handPosRef.current;
     const now = performance.now();
-    const totalRollMs = Math.max(3000, totalDurationMs || (rollTimeSecRef.current || 8) * 1000);
+    const totalRollMs = Math.max(3000, totalDurationMs || (rollTimeSecRef.current || 6) * 1000);
     const launchDuration = Math.min(850, Math.floor(totalRollMs * 0.12));
     const settleDuration = Math.min(750, Math.floor(totalRollMs * 0.10));
     const rollDuration = totalRollMs - launchDuration - settleDuration;
 
+    const randomSettledPositions = generateRandomTablePositions(results.length);
+
     results.forEach((d, idx) => {
       const delay = DELAYS[idx] ?? 0;
-      const targetRot = getTargetRotation(d.value);
+      const settledPos = randomSettledPositions[idx] || INITIAL_DICE_POSITIONS[idx];
+      const settledTwistZ = (Math.random() - 0.5) * 0.28;
+      const baseTargetRot = getTargetRotation(d.value);
+      const targetRot: [number, number, number] = [
+        baseTargetRot[0],
+        baseTargetRot[1],
+        baseTargetRot[2] + settledTwistZ,
+      ];
       const spinCount = Math.max(8, Math.floor(rollDuration / 380));
 
       const extraX = (spinCount + (idx % 3) + 3) * Math.PI * 2;
@@ -233,9 +314,8 @@ const DiceGrid: React.FC = () => {
       const extraZ = (Math.floor(spinCount / 2) + ((idx + 1) % 3) + 1) * Math.PI * 2;
 
       // Unique scatter target on the table felt when thrown
-      const scatterSpreadX = (idx - 2.5) * 0.72 + (Math.random() - 0.5) * 0.45;
-      const clampedScatterX = Math.max(-2.15, Math.min(2.15, scatterSpreadX));
-      const scatterY = (Math.random() - 0.5) * 0.20;
+      const clampedScatterX = Math.max(-1.6, Math.min(1.6, settledPos[0] + (Math.random() - 0.5) * 0.6));
+      const scatterY = Math.max(-0.55, Math.min(0.55, settledPos[1] + (Math.random() - 0.5) * 0.4));
       const scatterZ = (Math.random() - 0.5) * 0.18;
       const scatterTarget: [number, number, number] = [clampedScatterX, scatterY, scatterZ];
 
@@ -249,6 +329,8 @@ const DiceGrid: React.FC = () => {
         launchDuration,
         rollDuration: Math.max(1500, rollDuration - delay),
         settleDuration,
+        settledPos,
+        settledTwistZ,
         scatterTarget,
         wanderFreqX: 1.1 + Math.random() * 0.8,
         wanderFreqZ: 0.9 + Math.random() * 0.8,
@@ -279,18 +361,36 @@ const DiceGrid: React.FC = () => {
       width: gl.drawingBufferWidth,
       height: gl.drawingBufferHeight,
       style: {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
+      addEventListener: () => { },
+      removeEventListener: () => { },
       clientHeight: gl.drawingBufferHeight,
       clientWidth: gl.drawingBufferWidth,
     } as unknown as HTMLCanvasElement;
 
-    const renderer = new THREE.WebGLRenderer({
-      canvas: canvasMock,
-      context: gl as unknown as WebGLRenderingContext,
-      antialias: true,
-      alpha: true,
-    });
+    // expo-gl's WebGL2 context inherits from WebGLRenderingContext in JS, which causes
+    // Three.js r162 to emit a false WebGL 1 deprecation warning despite running WebGL 2.0.
+    const g = globalThis as any;
+    const isWebGL2 =
+      typeof g.WebGL2RenderingContext !== 'undefined' &&
+      gl instanceof g.WebGL2RenderingContext;
+    const savedWebGL1 = g.WebGLRenderingContext;
+    if (isWebGL2) {
+      g.WebGLRenderingContext = undefined;
+    }
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas: canvasMock,
+        context: gl as unknown as WebGLRenderingContext,
+        antialias: true,
+        alpha: true,
+      });
+    } finally {
+      if (isWebGL2) {
+        g.WebGLRenderingContext = savedWebGL1;
+      }
+    }
     renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
     renderer.setPixelRatio(1);
     renderer.setClearColor(0x000000, 0);
@@ -300,7 +400,7 @@ const DiceGrid: React.FC = () => {
     sceneRef.current = scene;
 
     const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight;
-    const frustumSize = 2.3;
+    const frustumSize = 4;
     // Front-on camera alignment: user sees 100% only the result settled face directly
     const camera = new THREE.OrthographicCamera(
       (-frustumSize * aspect) / 2,
@@ -332,18 +432,9 @@ const DiceGrid: React.FC = () => {
     scene.add(ambient);
 
     // Preload consistent PNG dice face textures
-    const FACE_PNG_MODULES = [
-      require('../../assets/dice-faces/png/bat.png'),
-      require('../../assets/dice-faces/png/dimond.png'),
-      require('../../assets/dice-faces/png/heart.png'),
-      require('../../assets/dice-faces/png/leaf.png'),
-      require('../../assets/dice-faces/png/tree.png'),
-      require('../../assets/dice-faces/png/WhatsApp Image 2026-09-05 at 12.09.12.png'),
-    ];
-
     const loadTextures = async () => {
       try {
-        const assets = await Promise.all(FACE_PNG_MODULES.map((m) => Asset.fromModule(m).downloadAsync()));
+        const assets = await Promise.all(DICE_FACE_ASSETS.map((m) => Asset.fromModule(m).downloadAsync()));
         const uris = assets.map((a) => (a.localUri ?? a.uri) as string);
         const textures: THREE.Texture[] = [];
 
@@ -377,10 +468,10 @@ const DiceGrid: React.FC = () => {
       shadowDiscsRef.current = [];
       const currentPhase = serverPhaseRef.current;
 
-      DICE_POSITIONS.forEach((pos, idx) => {
+      INITIAL_DICE_POSITIONS.forEach((pos, idx) => {
         const shadow = createShadowDisc();
         shadow.rotation.x = -Math.PI / 2;
-        shadow.position.set(pos[0], pos[1] - 0.35, pos[2] - 0.05);
+        shadow.position.set(pos[0], pos[1] - 0.30, pos[2] - 0.05);
         shadow.visible = currentPhase === 'SETTLED';
         scene.add(shadow);
         shadowDiscsRef.current.push(shadow);
@@ -419,7 +510,7 @@ const DiceGrid: React.FC = () => {
 
         diceGroupsRef.current.forEach((die, idx) => {
           const a = animStatesRef.current[idx];
-          const basePos = DICE_POSITIONS[idx];
+          const basePos = a.settledPos;
           const shadow = shadowDiscsRef.current[idx];
 
           if (a.phase === 'launch') {
@@ -466,34 +557,32 @@ const DiceGrid: React.FC = () => {
             const elapsed = now - a.startTime;
             const t = Math.min(Math.max(elapsed / a.duration, 0), 1);
 
-            // 1. Organic rolling movement wandering across the table felt
+            // 1. Organic rolling movement wandering across the open table felt
             const wTime = elapsed * 0.003;
             const wanderX = Math.sin(wTime * a.wanderFreqX + a.phaseX) * a.wanderAmpX
-                          + Math.cos(wTime * a.wanderFreqX * 0.55 + a.phaseX) * (a.wanderAmpX * 0.45);
-            const wanderZ = Math.sin(wTime * a.wanderFreqZ + a.phaseZ) * a.wanderAmpZ;
+              + Math.cos(wTime * a.wanderFreqX * 0.55 + a.phaseX) * (a.wanderAmpX * 0.45);
+            const wanderY = Math.sin(wTime * a.wanderFreqZ + a.phaseZ) * (a.wanderAmpZ * 2.2);
 
-            const freeX = Math.max(-2.3, Math.min(2.3, a.scatterTarget[0] + wanderX));
-            const freeZ = Math.max(-0.25, Math.min(0.25, a.scatterTarget[2] + wanderZ));
+            const freeX = Math.max(-1.65, Math.min(1.65, a.scatterTarget[0] + wanderX));
+            const freeY = Math.max(-0.58, Math.min(0.58, a.scatterTarget[1] + wanderY));
+            const freeZ = a.scatterTarget[2];
 
             // 2. Realistic tumbling bouncing with progressive energy decay
             const energy = Math.max(0.08, (1 - t * 0.78));
             const bounceFactor = Math.abs(Math.sin(t * Math.PI * a.bounceFreq + a.bouncePhase)) * energy;
             const bounceY = bounceFactor * a.bounceAmp;
 
-            // 3. Smooth Convergence to designated position as roll is about to complete:
-            // At 62% of rolling time, the die begins smoothly steering into its final basePos slot!
+            // 3. Smooth Convergence to designated random table position:
             const convergenceStart = 0.62;
             let blend = 0;
             if (t > convergenceStart) {
               const u = (t - convergenceStart) / (1.0 - convergenceStart);
-              // Quintic smootherstep produces seamless zero-jerk arrival at basePos
               blend = smootherstep(u);
             }
 
             const curX = freeX * (1 - blend) + basePos[0] * blend;
             const curZ = freeZ * (1 - blend) + basePos[2] * blend;
-            const tableSurfaceY = a.scatterTarget[1] * (1 - blend) + basePos[1] * blend;
-            // Micro-hops diminish as die settles into its position
+            const tableSurfaceY = freeY * (1 - blend) + basePos[1] * blend;
             const curY = tableSurfaceY + bounceY * (1 - blend * 0.72);
 
             die.position.set(curX, curY, curZ);
@@ -501,8 +590,8 @@ const DiceGrid: React.FC = () => {
             // 4. Real-time dynamic drop shadow tracking under the moving die
             if (shadow) {
               shadow.visible = true;
-              shadow.position.set(curX, -0.35, curZ - 0.05);
-              const heightAboveFloor = Math.max(0, curY);
+              shadow.position.set(curX, tableSurfaceY - 0.28, curZ - 0.05);
+              const heightAboveFloor = Math.max(0, curY - tableSurfaceY);
               const shadowScale = Math.max(0.55, 1.0 - heightAboveFloor * 0.40);
               shadow.scale.setScalar(shadowScale);
               (shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.16, 0.38 - heightAboveFloor * 0.18);
@@ -542,7 +631,7 @@ const DiceGrid: React.FC = () => {
 
             if (shadow) {
               shadow.visible = true;
-              shadow.position.set(basePos[0], -0.35, basePos[2] - 0.05);
+              shadow.position.set(basePos[0], basePos[1] - 0.28, basePos[2] - 0.05);
               const shadowScale = 1.0 - bounce * 0.4;
               shadow.scale.setScalar(shadowScale);
               (shadow.material as THREE.MeshBasicMaterial).opacity = 0.38;
@@ -593,15 +682,15 @@ const DiceGrid: React.FC = () => {
               a.phase = 'idle';
             }
           } else if (a.phase === 'done') {
-            // Keep resting on table squarely showing the settled result face
+            // Keep resting on table at its random settled spot showing the settled result face
             const curVal = diceResultsRef.current[idx]?.value ?? (idx + 1);
             const [tx, ty, tz] = getTargetRotation(curVal);
-            die.rotation.set(tx, ty, tz);
+            die.rotation.set(tx, ty, tz + a.settledTwistZ);
             die.position.set(basePos[0], basePos[1], basePos[2]);
             die.visible = true;
             if (shadow) {
               shadow.visible = true;
-              shadow.position.set(basePos[0], -0.35, basePos[2] - 0.05);
+              shadow.position.set(basePos[0], basePos[1] - 0.28, basePos[2] - 0.05);
               shadow.scale.setScalar(1.0);
               (shadow.material as THREE.MeshBasicMaterial).opacity = 0.38;
             }
@@ -632,7 +721,7 @@ const DiceGrid: React.FC = () => {
     const now = performance.now();
 
     const isNewRoll = (serverPhase === 'ROLLING' && prevPhase !== 'ROLLING') ||
-                      (serverPhase === 'ROLLING' && rollCount !== prevRollCount);
+      (serverPhase === 'ROLLING' && rollCount !== prevRollCount);
 
     if (isNewRoll) {
       startRollAnimation(diceResults);
@@ -684,8 +773,8 @@ const DiceGrid: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
     width: '100%',
-    height: 155,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'transparent',

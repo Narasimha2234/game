@@ -4,222 +4,316 @@ import {
   Text,
   StyleSheet,
   StatusBar,
-  ScrollView,
+  FlatList,
   RefreshControl,
   ActivityIndicator,
   TouchableOpacity,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAuthStore } from '../store/authStore';
-import { apiClient } from '../api/client';
+import {
+  TransactionRecord,
+  TransactionSummary,
+  getTransactionSummary,
+  getTransactions,
+} from '../db/repositories';
 import { Colors } from '../constants/colors';
+import { DICE_FACE_BY_NUMBER, LOGO_DIE_ASSET } from '../constants/diceFaces';
+import Icon3D, { Icon3DVariant } from '../components/Icon3D';
+import BackButton3D from '../components/BackButton3D';
 
-interface TransactionItem {
-  id: string;
-  type: string;
-  amount: number;
-  status: string;
-  note?: string;
-  createdAt: string;
+type FilterType = 'all' | 'bet_win' | 'game_play' | 'refill';
+
+const FILTERS: Array<{ id: FilterType; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'bet_win', label: 'Won' },
+  { id: 'game_play', label: 'Bets' },
+  { id: 'refill', label: 'Chips' },
+];
+
+const FACE_NAMES: Record<number, string> = {
+  1: 'Bat',
+  2: 'Diamond',
+  3: 'Heart',
+  4: 'Leaf',
+  5: 'Tree',
+  6: 'Crown',
+};
+
+function parseFaceNumber(note: string): number | null {
+  const match = note.match(/face #([1-6])/i);
+  return match ? Number(match[1]) : null;
 }
 
-const HistoryScreen: React.FC = () => {
-  const { user } = useAuthStore();
-  const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+function formatFriendlyEntry(tx: TransactionRecord): {
+  title: string;
+  subtitle: string;
+  emoji?: string;
+  imageSource?: number;
+  variant: Icon3DVariant;
+  isCredit: boolean;
+} {
+  if (tx.type === 'bet_win') {
+    return {
+      title: 'Won Round',
+      subtitle: tx.roundNumber ? `Round #${tx.roundNumber} • Prize won` : 'Round prize won',
+      emoji: '🏆',
+      variant: 'gold',
+      isCredit: true,
+    };
+  }
+
+  if (tx.type === 'game_play') {
+    const faceNum = parseFaceNumber(tx.note);
+    const faceName = faceNum ? FACE_NAMES[faceNum] : null;
+    return {
+      title: 'Placed Bet',
+      subtitle: tx.roundNumber
+        ? `Round #${tx.roundNumber}${faceName ? ` • ${faceName}` : ''}`
+        : faceName || 'Table bet',
+      imageSource: faceNum ? DICE_FACE_BY_NUMBER[faceNum] : LOGO_DIE_ASSET,
+      variant: 'wood',
+      isCredit: false,
+    };
+  }
+
+  if (tx.type === 'refill') {
+    return {
+      title: 'Free Chips Added',
+      subtitle: 'Added to your wallet',
+      emoji: '🪙',
+      variant: 'emerald',
+      isCredit: true,
+    };
+  }
+
+  return {
+    title: 'Welcome Bonus',
+    subtitle: 'Starting festival chips',
+    emoji: '🎁',
+    variant: 'plum',
+    isCredit: true,
+  };
+}
+
+interface HistoryScreenProps {
+  onBack?: () => void;
+}
+
+const HistoryScreen: React.FC<HistoryScreenProps> = ({ onBack }) => {
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [summary, setSummary] = useState<TransactionSummary>({
+    totalInflow: 0,
+    totalOutflow: 0,
+    totalCount: 0,
+    totalWon: 0,
+    totalLost: 0,
+    roundsPlayed: 0,
+  });
+  const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const fetchTransactions = useCallback(async () => {
-    if (!user?.id) return;
-    setErrorMsg(null);
+  const loadHistory = useCallback(async () => {
     try {
-      // Backend automatically excludes isHidden: true transactions for players
-      const res = await apiClient.get(`/api/transactions/user/${user.id}`);
-      const list = res.data?.data || [];
+      const [list, stats] = await Promise.all([
+        getTransactions(100),
+        getTransactionSummary(),
+      ]);
       setTransactions(list);
-    } catch (err: any) {
-      console.error('Failed to load player transactions:', err);
-      setErrorMsg('Unable to load transactions right now. Tap retry or pull down.');
+      setSummary(stats);
+    } catch (err) {
+      console.error('Failed to load local history:', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.id]);
+  }, []);
 
   useEffect(() => {
-    fetchTransactions();
-  }, [fetchTransactions]);
+    loadHistory();
+  }, [loadHistory]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchTransactions();
+    loadHistory();
   };
 
-  // Metrics calculation
-  const totalDeposits = transactions
-    .filter((t) => t.type === 'deposit' || t.type === 'bonus' || t.type === 'bet_win')
-    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const filteredTransactions =
+    activeFilter === 'all'
+      ? transactions
+      : transactions.filter((tx) =>
+          activeFilter === 'refill'
+            ? tx.type === 'refill' || tx.type === 'bonus'
+            : tx.type === activeFilter
+        );
 
-  const totalWithdrawals = transactions
-    .filter((t) => t.type === 'withdrawal' || t.type === 'game_play' || t.type === 'bet_loss')
-    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const renderTransactionItem = useCallback(({ item: tx }: { item: TransactionRecord }) => {
+    const item = formatFriendlyEntry(tx);
+    const formattedDate = tx.createdAt
+      ? new Date(tx.createdAt).toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '—';
+
+    return (
+      <View style={styles.txCard}>
+        <View style={styles.txLeft}>
+          <Icon3D
+            emoji={item.emoji}
+            imageSource={item.imageSource}
+            size={40}
+            variant={item.variant}
+          />
+          <View style={styles.txInfo}>
+            <Text style={styles.txTypeTitle}>{item.title}</Text>
+            <Text style={styles.txNote} numberOfLines={1}>
+              {item.subtitle}
+            </Text>
+            <Text style={styles.txDate}>{formattedDate}</Text>
+          </View>
+        </View>
+
+        <View style={styles.txRight}>
+          <Text
+            style={[
+              styles.txAmount,
+              item.isCredit ? styles.txAmountPositive : styles.txAmountNegative,
+            ]}
+          >
+            {item.isCredit ? '+' : '-'}₹{Number(tx.amount).toLocaleString('en-IN')}
+          </Text>
+          <Text style={styles.balanceAfter}>
+            Wallet: ₹{Number(tx.balanceAfter).toLocaleString('en-IN')}
+          </Text>
+        </View>
+      </View>
+    );
+  }, []);
+
+  const listHeader = (
+    <View style={styles.listHeaderWrap}>
+      {/* Extruded Wood Summary Card: Total Won / Total Lost / Rounds */}
+      <View style={styles.summaryLip}>
+        <LinearGradient colors={Colors.gradientWood} style={styles.statsCard}>
+          <View style={styles.topGloss} />
+          <View style={styles.statRow}>
+            <View style={styles.statItem}>
+              <Text style={styles.statValuePositive}>
+                +₹{summary.totalWon.toLocaleString('en-IN')}
+              </Text>
+              <Text style={styles.statLabel}>Total Won</Text>
+            </View>
+
+            <View style={styles.statDivider} />
+
+            <View style={styles.statItem}>
+              <Text style={styles.statValueNegative}>
+                -₹{summary.totalLost.toLocaleString('en-IN')}
+              </Text>
+              <Text style={styles.statLabel}>Total Lost</Text>
+            </View>
+
+            <View style={styles.statDivider} />
+
+            <View style={styles.statItem}>
+              <Text style={styles.statValue}>{summary.roundsPlayed}</Text>
+              <Text style={styles.statLabel}>Rounds</Text>
+            </View>
+          </View>
+        </LinearGradient>
+      </View>
+
+      {/* Simple Filter Tabs */}
+      <View style={styles.filterRow}>
+        {FILTERS.map((f) => {
+          const isSelected = activeFilter === f.id;
+          return (
+            <TouchableOpacity
+              key={f.id}
+              onPress={() => setActiveFilter(f.id)}
+              style={[styles.filterPill, isSelected && styles.filterPillActive]}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.filterText, isSelected && styles.filterTextActive]}>
+                {f.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>RECENT ACTIVITY</Text>
+        <TouchableOpacity onPress={onRefresh}>
+          <Text style={styles.refreshText}>↻ Refresh</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  const listEmpty = loading ? (
+    <View style={styles.loadingBox}>
+      <ActivityIndicator color={Colors.gold} size="small" />
+      <Text style={styles.loadingText}>Loading history...</Text>
+    </View>
+  ) : (
+    <View style={styles.emptyCard}>
+      <Icon3D imageSource={LOGO_DIE_ASSET} size={50} variant="gold" style={{ marginBottom: 12 }} />
+      <Text style={styles.emptyTitle}>No History Yet</Text>
+      <Text style={styles.emptyDesc}>
+        Play a round on the board to see your wins, losses, and chip refills here.
+      </Text>
+    </View>
+  );
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="light-content" backgroundColor="#080b18" />
+      <StatusBar barStyle="light-content" backgroundColor={Colors.backgroundDeep} />
       <LinearGradient
-        colors={['#080b18', '#0d1030', '#111827']}
+        colors={Colors.gradientCanopy}
         style={StyleSheet.absoluteFill}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
       />
 
       <SafeAreaView style={styles.safeArea}>
+        {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.title}>TRANSACTION LOG</Text>
-          <Text style={styles.subtitle}>Deposits, withdrawals & game balance history</Text>
+          <View style={styles.headerLeft}>
+            {onBack && <BackButton3D onPress={onBack} />}
+            <Icon3D emoji="📜" size={40} variant="teal" />
+            <View>
+              <Text style={styles.title}>GAME HISTORY</Text>
+              <Text style={styles.subtitle}>Your wins, losses & free chips</Text>
+            </View>
+          </View>
         </View>
 
-        {user?.isDemo && (
-          <View style={styles.demoBanner}>
-            <View style={styles.demoBadge}>
-              <Text style={styles.demoBadgeText}>DEMO MODE</Text>
-            </View>
-            <Text style={styles.demoBannerText}>
-              Viewing trial chips history. Virtual chips are for testing and practice only.
-            </Text>
-          </View>
-        )}
-
-        <ScrollView
+        <FlatList
+          data={loading ? [] : filteredTransactions}
+          keyExtractor={(item) => item.id}
+          renderItem={renderTransactionItem}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={listEmpty}
           contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={15}
+          maxToRenderPerBatch={15}
+          windowSize={7}
+          removeClippedSubviews
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              tintColor={Colors.accent}
-              colors={[Colors.accent]}
+              tintColor={Colors.gold}
+              colors={[Colors.gold]}
             />
           }
-        >
-          {/* Summary stats card */}
-          <View style={styles.statsCard}>
-            <LinearGradient
-              colors={['rgba(124,58,237,0.2)', 'rgba(30,27,75,0.5)']}
-              style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
-            />
-            <View style={styles.statRow}>
-              <View style={styles.statItem}>
-                <Text style={styles.statValuePositive}>+₹{totalDeposits.toLocaleString('en-IN')}</Text>
-                <Text style={styles.statLabel}>Total Inflow</Text>
-              </View>
-              <View style={styles.statDivider} />
-              <View style={styles.statItem}>
-                <Text style={styles.statValueNegative}>-₹{totalWithdrawals.toLocaleString('en-IN')}</Text>
-                <Text style={styles.statLabel}>Total Outflow</Text>
-              </View>
-              <View style={styles.statDivider} />
-              <View style={styles.statItem}>
-                <Text style={styles.statValue}>{transactions.length}</Text>
-                <Text style={styles.statLabel}>Tx Count</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Transactions List */}
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>RECENT TRANSACTIONS</Text>
-            <TouchableOpacity onPress={onRefresh}>
-              <Text style={styles.refreshText}>↻ Refresh</Text>
-            </TouchableOpacity>
-          </View>
-
-          {errorMsg ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{errorMsg}</Text>
-              <TouchableOpacity onPress={onRefresh} style={styles.retryBtn}>
-                <Text style={styles.retryBtnText}>Tap to Retry</Text>
-              </TouchableOpacity>
-            </View>
-          ) : loading ? (
-            <View style={styles.loadingBox}>
-              <ActivityIndicator color={Colors.accent} size="small" />
-              <Text style={styles.loadingText}>Loading transactions...</Text>
-            </View>
-          ) : transactions.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyEmoji}>{user?.isDemo ? '🎮' : '📜'}</Text>
-              <Text style={styles.emptyTitle}>
-                {user?.isDemo ? 'Demo Mode Active' : 'No Transactions Yet'}
-              </Text>
-              <Text style={styles.emptyDesc}>
-                {user?.isDemo
-                  ? 'Your virtual chips, demo bets, and round results will appear right here.'
-                  : 'Your deposits, withdrawals, and game winnings will appear right here.'}
-              </Text>
-            </View>
-          ) : (
-            transactions.map((tx) => {
-              const isCredit =
-                tx.type === 'deposit' || tx.type === 'bonus' || tx.type === 'bet_win';
-
-              let iconEmoji = '💳';
-              if (tx.type === 'deposit') iconEmoji = '💰';
-              if (tx.type === 'withdrawal') iconEmoji = '🏧';
-              if (tx.type === 'game_play' || tx.type === 'bet') iconEmoji = '🎲';
-              if (tx.type === 'bet_win') iconEmoji = '🏆';
-
-              const formattedDate = tx.createdAt
-                ? new Date(tx.createdAt).toLocaleDateString('en-IN', {
-                    day: 'numeric',
-                    month: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })
-                : '—';
-
-              return (
-                <View key={tx.id} style={styles.txCard}>
-                  <View style={styles.txLeft}>
-                    <View
-                      style={[
-                        styles.iconCircle,
-                        isCredit ? styles.iconCirclePositive : styles.iconCircleNegative,
-                      ]}
-                    >
-                      <Text style={styles.txIcon}>{iconEmoji}</Text>
-                    </View>
-                    <View style={styles.txInfo}>
-                      <Text style={styles.txTypeTitle}>
-                        {tx.type.replace('_', ' ').toUpperCase()}
-                      </Text>
-                      <Text style={styles.txNote} numberOfLines={1}>
-                        {tx.note || 'Wallet transaction'}
-                      </Text>
-                      <Text style={styles.txDate}>{formattedDate}</Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.txRight}>
-                    <Text
-                      style={[
-                        styles.txAmount,
-                        isCredit ? styles.txAmountPositive : styles.txAmountNegative,
-                      ]}
-                    >
-                      {isCredit ? '+' : '-'}₹{Number(tx.amount).toLocaleString('en-IN')}
-                    </Text>
-                    <View style={styles.statusBadge}>
-                      <Text style={styles.statusBadgeText}>{tx.status.toUpperCase()}</Text>
-                    </View>
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
+        />
       </SafeAreaView>
     </View>
   );
@@ -228,71 +322,66 @@ const HistoryScreen: React.FC = () => {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#080b18',
+    backgroundColor: Colors.backgroundDeep,
   },
   safeArea: {
     flex: 1,
   },
   header: {
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingVertical: 14,
   },
-  demoBanner: {
-    marginHorizontal: 20,
-    marginBottom: 10,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(245, 158, 11, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+  headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-  },
-  demoBadge: {
-    backgroundColor: '#f59e0b',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  demoBadgeText: {
-    color: '#000',
-    fontSize: 10,
-    fontWeight: '800',
-    fontFamily: 'Outfit_700Bold',
-  },
-  demoBannerText: {
-    color: '#fbbf24',
-    fontSize: 11,
-    fontFamily: 'Outfit_400Regular',
-    flex: 1,
-    lineHeight: 15,
+    gap: 12,
   },
   title: {
     color: Colors.textPrimary,
-    fontSize: 22,
+    fontSize: 21,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    letterSpacing: 1.5,
+    fontWeight: '800',
+    letterSpacing: 1.4,
   },
   subtitle: {
     color: Colors.textSecondary,
     fontSize: 12,
     fontFamily: 'Outfit_400Regular',
-    marginTop: 2,
   },
   content: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingBottom: 24,
+    gap: 10,
+  },
+  listHeaderWrap: {
     gap: 12,
+    marginBottom: 2,
+  },
+  summaryLip: {
+    borderRadius: 22,
+    backgroundColor: '#240B06',
+    paddingBottom: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.45,
+    shadowRadius: 8,
+    elevation: 7,
   },
   statsCard: {
     borderRadius: 20,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(124,58,237,0.3)',
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    borderWidth: 1.5,
+    borderColor: 'rgba(250, 204, 21, 0.5)',
     overflow: 'hidden',
-    marginBottom: 4,
+  },
+  topGloss: {
+    position: 'absolute',
+    top: 0,
+    left: 16,
+    right: 16,
+    height: 1.5,
+    backgroundColor: 'rgba(254, 240, 138, 0.35)',
   },
   statRow: {
     flexDirection: 'row',
@@ -301,84 +390,80 @@ const styles = StyleSheet.create({
   },
   statItem: {
     alignItems: 'center',
+    flex: 1,
   },
   statValue: {
-    color: Colors.accentLight,
-    fontSize: 18,
+    color: Colors.goldBright,
+    fontSize: 19,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
+    fontWeight: '800',
   },
   statValuePositive: {
-    color: '#34d399',
+    color: '#4ADE80',
     fontSize: 18,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
+    fontWeight: '800',
   },
   statValueNegative: {
-    color: '#f87171',
+    color: '#FCA5A5',
     fontSize: 18,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
+    fontWeight: '800',
   },
   statLabel: {
-    color: Colors.textMuted,
-    fontSize: 10,
-    fontFamily: 'Outfit_500Medium',
+    color: '#FDE68A',
+    fontSize: 11,
+    fontFamily: 'Outfit_600SemiBold',
     marginTop: 3,
   },
   statDivider: {
     width: 1,
-    height: 28,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    height: 30,
+    backgroundColor: 'rgba(254, 240, 138, 0.22)',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  filterPill: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(38, 17, 59, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.25)',
+    alignItems: 'center',
+  },
+  filterPillActive: {
+    backgroundColor: 'rgba(250, 204, 21, 0.22)',
+    borderColor: Colors.gold,
+  },
+  filterText: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontFamily: 'Outfit_600SemiBold',
+  },
+  filterTextActive: {
+    color: Colors.goldBright,
+    fontFamily: 'Outfit_700Bold',
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
-    marginTop: 6,
+    marginTop: 2,
   },
   sectionTitle: {
-    color: Colors.textMuted,
+    color: '#FDE68A',
     fontSize: 11,
-    fontFamily: 'Outfit_600SemiBold',
+    fontFamily: 'Outfit_700Bold',
     letterSpacing: 1.2,
   },
   refreshText: {
-    color: '#38bdf8',
-    fontSize: 11,
-    fontFamily: 'Outfit_500Medium',
-  },
-  errorBox: {
-    padding: 24,
-    borderRadius: 16,
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
-    alignItems: 'center',
-    gap: 12,
-    marginVertical: 10,
-  },
-  errorText: {
-    color: '#fca5a5',
-    fontSize: 13,
-    fontFamily: 'Outfit_500Medium',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  retryBtn: {
-    backgroundColor: 'rgba(239, 68, 68, 0.2)',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
-  },
-  retryBtnText: {
-    color: '#fee2e2',
+    color: Colors.gold,
     fontSize: 12,
     fontFamily: 'Outfit_600SemiBold',
-    fontWeight: '600',
   },
   loadingBox: {
     padding: 30,
@@ -392,22 +477,17 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     borderRadius: 20,
-    backgroundColor: 'rgba(17,24,39,0.7)',
-    borderWidth: 1,
+    backgroundColor: Colors.glassBackground,
+    borderWidth: 1.5,
     borderColor: Colors.glassBorder,
     padding: 28,
     alignItems: 'center',
-    marginTop: 10,
-  },
-  emptyEmoji: {
-    fontSize: 32,
-    marginBottom: 10,
+    marginTop: 8,
   },
   emptyTitle: {
     color: Colors.textPrimary,
     fontSize: 16,
-    fontFamily: 'Outfit_600SemiBold',
-    fontWeight: '600',
+    fontFamily: 'Outfit_700Bold',
     marginBottom: 4,
   },
   emptyDesc: {
@@ -415,17 +495,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: 'Outfit_400Regular',
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: 17,
   },
   txCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(17,24,39,0.7)',
+    backgroundColor: Colors.glassBackground,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
+    borderColor: 'rgba(250, 204, 21, 0.22)',
     borderRadius: 16,
-    padding: 14,
+    padding: 12,
   },
   txLeft: {
     flexDirection: 'row',
@@ -433,39 +513,17 @@ const styles = StyleSheet.create({
     gap: 12,
     flex: 1,
   },
-  iconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconCirclePositive: {
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-  },
-  iconCircleNegative: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
-  },
-  txIcon: {
-    fontSize: 18,
-  },
   txInfo: {
     flex: 1,
   },
   txTypeTitle: {
-    color: '#ffffff',
-    fontSize: 13,
+    color: '#FFFBEB',
+    fontSize: 14,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    letterSpacing: 0.5,
   },
   txNote: {
     color: Colors.textSecondary,
-    fontSize: 11,
+    fontSize: 11.5,
     fontFamily: 'Outfit_400Regular',
     marginTop: 1,
   },
@@ -477,30 +535,23 @@ const styles = StyleSheet.create({
   },
   txRight: {
     alignItems: 'flex-end',
-    gap: 3,
+    gap: 2,
   },
   txAmount: {
     fontSize: 15,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
+    fontWeight: '800',
   },
   txAmountPositive: {
-    color: '#34d399',
+    color: '#4ADE80',
   },
   txAmountNegative: {
-    color: '#f87171',
+    color: '#FCA5A5',
   },
-  statusBadge: {
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  statusBadgeText: {
+  balanceAfter: {
     color: Colors.textMuted,
-    fontSize: 9,
-    fontFamily: 'Outfit_600SemiBold',
-    letterSpacing: 0.5,
+    fontSize: 10,
+    fontFamily: 'Outfit_500Medium',
   },
 });
 

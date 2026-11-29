@@ -1,46 +1,52 @@
 import { create } from 'zustand';
-import { apiClient } from '../api/client';
-import { useAuthStore } from './authStore';
+import {
+  BetRecord,
+  RoundSettlementUserResult,
+  getNextRoundNumber,
+  getPendingBetsForRound,
+  placeBetTransaction,
+  settleRoundTransaction,
+  updatePlayerPreferences,
+} from '../db/repositories';
 import { calculateScore, ScoreResult } from '../game/scoringSystem';
+import { usePlayerStore } from './playerStore';
 
-export type ServerGamePhase = 'BETTING_OPEN' | 'ROLLING' | 'SETTLED';
-export type ServerGameMode = 'AUTOMATIC' | 'MANUAL' | 'STOPPED';
+export type LocalGamePhase = 'BETTING_OPEN' | 'ROLLING' | 'SETTLED';
+export type LocalGameMode = 'AUTOMATIC';
 
 export interface DiceItem {
   id: number;
   value: number;
 }
 
-export interface MyBet {
-  id: string;
-  selectedNumber: number;
-  amount: number;
-  status: string;
-  matchingCount?: number;
-  payout?: number;
+export type MyBet = BetRecord;
+export type LastRoundUserResult = RoundSettlementUserResult;
+
+const BET_TIME_SECONDS = 20;
+const ROLL_TIME_SECONDS = 6;
+const SETTLED_TIME_SECONDS = 6;
+
+function rollSixDice(): number[] {
+  return Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1);
 }
 
-export interface LastRoundUserResult {
-  roundNumber: number;
-  diceResults: number[];
-  totalBet: number;
-  totalWon: number;
-  hasWon: boolean;
-  bets: {
-    selectedNumber: number;
-    amount: number;
-    payout: number;
-    matchingCount: number;
-    status: string;
-  }[];
+function computeBetPools(bets: MyBet[]): Record<number, { totalAmount: number; bettorsCount: number }> {
+  const pools: Record<number, { totalAmount: number; bettorsCount: number }> = {};
+  for (const bet of bets) {
+    const existing = pools[bet.selectedNumber] || { totalAmount: 0, bettorsCount: 0 };
+    pools[bet.selectedNumber] = {
+      totalAmount: existing.totalAmount + bet.amount,
+      bettorsCount: existing.bettorsCount + 1,
+    };
+  }
+  return pools;
 }
 
 export interface GameState {
-  // Server Sync state
-  roundId: string | null;
+  // Local Round State
   roundNumber: number;
-  serverPhase: ServerGamePhase;
-  mode: ServerGameMode;
+  serverPhase: LocalGamePhase;
+  mode: LocalGameMode;
   timeLeft: number;
   betTimeSeconds: number;
   rollTimeSeconds: number;
@@ -49,8 +55,9 @@ export interface GameState {
   myBets: MyBet[];
   lastRoundUserResult: LastRoundUserResult | null;
   stopMessage: string | null;
-  
-  // Local Game & Animation State
+  isInitialized: boolean;
+
+  // Local Animation & Audio State
   phase: 'idle' | 'rolling' | 'landing' | 'landed' | 'done';
   gameState: 'idle' | 'rolling' | 'landing' | 'landed' | 'done';
   results: number[];
@@ -68,10 +75,10 @@ export interface GameState {
   lastCelebratedRound: number | null;
 
   // Actions
-  syncServerState: (userId?: string) => Promise<void>;
+  initializeGame: (soundEnabled?: boolean, hapticEnabled?: boolean) => Promise<void>;
+  tickGameLoop: () => Promise<void>;
   placeBet: () => Promise<boolean>;
-  rollWithResults: (serverDice: number[]) => void;
-  updateRollingResults: (serverDice: number[]) => void;
+  rollWithResults: (dice: number[]) => void;
   onDiceLanded: (index: number) => void;
   setGameState: (state: 'idle' | 'rolling' | 'landing' | 'landed' | 'done') => void;
   toggleSound: () => void;
@@ -79,23 +86,25 @@ export interface GameState {
   setSelectedNumber: (n: number) => void;
   setBetAmount: (amt: number | ((prev: number) => number)) => void;
   closeWinModal: () => void;
+  resetRoundState: () => Promise<void>;
 }
 
 let landedCount = 0;
+let isTicking = false;
 
 export const useGameStore = create<GameState>((set, get) => ({
-  roundId: null,
   roundNumber: 1001,
   serverPhase: 'BETTING_OPEN',
   mode: 'AUTOMATIC',
-  timeLeft: 30,
-  betTimeSeconds: 30,
-  rollTimeSeconds: 8,
-  intervalTimeSeconds: 10,
+  timeLeft: BET_TIME_SECONDS,
+  betTimeSeconds: BET_TIME_SECONDS,
+  rollTimeSeconds: ROLL_TIME_SECONDS,
+  intervalTimeSeconds: SETTLED_TIME_SECONDS,
   betPools: {},
   myBets: [],
   lastRoundUserResult: null,
   stopMessage: null,
+  isInitialized: false,
 
   phase: 'idle',
   gameState: 'idle',
@@ -118,159 +127,127 @@ export const useGameStore = create<GameState>((set, get) => ({
   winModalVisible: false,
   lastCelebratedRound: null,
 
-  syncServerState: async (userId?: string) => {
+  initializeGame: async (soundEnabled?: boolean, hapticEnabled?: boolean) => {
+    if (get().isInitialized) return;
+    const nextRound = await getNextRoundNumber();
+    const pendingBets = await getPendingBetsForRound(nextRound);
+    set((state) => ({
+      roundNumber: nextRound,
+      myBets: pendingBets,
+      betPools: computeBetPools(pendingBets),
+      soundEnabled: soundEnabled ?? state.soundEnabled,
+      hapticEnabled: hapticEnabled ?? state.hapticEnabled,
+      isInitialized: true,
+    }));
+  },
+
+  tickGameLoop: async () => {
+    if (isTicking) return;
+    isTicking = true;
+
     try {
-      const auth = useAuthStore.getState();
-      const effectiveUserId = userId || auth.user?.id;
-      const sessionId = auth.sessionId;
+      const state = get();
+      if (!state.isInitialized) return;
 
-      const url = effectiveUserId
-        ? `/api/game/state?userId=${effectiveUserId}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`
-        : `/api/game/state`;
-      const res = await apiClient.get(url);
+      const nextTimeLeft = state.timeLeft - 1;
 
-      // Check session validity (single active device check)
-      if (res.data?.sessionValid === false) {
-        await auth.logout();
-        useAuthStore.setState({
-          error: 'Your session has been terminated or logged into another device.',
-        });
+      if (nextTimeLeft > 0) {
+        if (state.serverPhase === 'SETTLED' && nextTimeLeft <= 1 && state.winModalVisible) {
+          set({ timeLeft: nextTimeLeft, winModalVisible: false });
+        } else {
+          set({ timeLeft: nextTimeLeft });
+        }
         return;
       }
 
-      if (res.data?.success && res.data.data) {
-        const d = res.data.data;
-        const prevServerPhase = get().serverPhase;
-        const incomingPhase = d.phase as ServerGamePhase;
-        const incomingDice = Array.isArray(d.diceResults) ? d.diceResults.map(Number) : [1, 2, 3, 4, 5, 6];
+      // Phase transitions when countdown reaches 0
+      if (state.serverPhase === 'BETTING_OPEN') {
+        const rolledDice = rollSixDice();
+        state.rollWithResults(rolledDice);
+        set({
+          serverPhase: 'ROLLING',
+          timeLeft: state.rollTimeSeconds,
+        });
+      } else if (state.serverPhase === 'ROLLING') {
+        const { roundNumber, results, intervalTimeSeconds, lastCelebratedRound } = get();
+        const settlement = await settleRoundTransaction(roundNumber, results);
 
-        // 1. If server is in ROLLING phase, trigger roll or update target dice if changed mid-roll (admin override)
-        if (incomingPhase === 'ROLLING') {
-          if (prevServerPhase !== 'ROLLING') {
-            get().rollWithResults(incomingDice);
-          } else {
-            const currentResults = get().results;
-            const hasChanged = incomingDice.some((val: number, idx: number) => val !== currentResults[idx]);
-            if (hasChanged) {
-              get().updateRollingResults(incomingDice);
-            }
-          }
-        }
+        await usePlayerStore.getState().refreshPlayer();
 
-        // 2. If server moved back to BETTING_OPEN (new round), reset local rolling state to idle & auto-close modal
-        if (incomingPhase === 'BETTING_OPEN') {
-          if (prevServerPhase !== 'BETTING_OPEN') {
-            set({
-              phase: 'idle',
-              gameState: 'idle',
-            });
-          }
-          // Auto-close modal when betting opens
-          if (get().winModalVisible) {
-            set({ winModalVisible: false });
-          }
-        }
-
-        // Auto-close modal right before next round starts (when settled timeLeft <= 1)
-        if (incomingPhase === 'SETTLED' && d.timeLeft <= 1 && get().winModalVisible) {
-          set({ winModalVisible: false });
-        }
-
-        // 3. If server settled round and user has a result to celebrate
-        if (d.lastRoundUserResult && d.lastRoundUserResult.roundNumber !== get().lastCelebratedRound) {
-          set({
-            winModalVisible: true,
-            lastCelebratedRound: d.lastRoundUserResult.roundNumber,
-          });
-          // Refresh user's wallet
-          useAuthStore.getState().refreshWallet();
-        }
+        const shouldShowModal =
+          settlement.userResult !== null &&
+          settlement.userResult.roundNumber !== lastCelebratedRound;
 
         set({
-          roundId: d.roundId,
-          roundNumber: d.roundNumber,
-          serverPhase: incomingPhase,
-          mode: d.mode,
-          timeLeft: d.timeLeft,
-          betTimeSeconds: d.betTimeSeconds || 30,
-          rollTimeSeconds: d.rollTimeSeconds || 8,
-          intervalTimeSeconds: d.intervalTimeSeconds || 10,
-          betPools: d.betPools || {},
-          myBets: d.myBets || [],
-          lastRoundUserResult: d.lastRoundUserResult,
-          stopMessage: d.stopMessage ?? null,
+          serverPhase: 'SETTLED',
+          phase: 'landed',
+          gameState: 'done',
+          timeLeft: intervalTimeSeconds,
+          myBets: [],
+          betPools: {},
+          lastRoundUserResult: settlement.userResult,
+          winModalVisible: shouldShowModal,
+          lastCelebratedRound: shouldShowModal
+            ? settlement.userResult!.roundNumber
+            : lastCelebratedRound,
+        });
+      } else if (state.serverPhase === 'SETTLED') {
+        const nextRound = state.roundNumber + 1;
+        set({
+          roundNumber: nextRound,
+          serverPhase: 'BETTING_OPEN',
+          timeLeft: state.betTimeSeconds,
+          myBets: [],
+          betPools: {},
+          phase: 'idle',
+          gameState: 'idle',
+          winModalVisible: false,
         });
       }
-    } catch (err) {
-      // Network silence
+    } finally {
+      isTicking = false;
     }
   },
 
   placeBet: async () => {
-    const { selectedNumber, betAmount, isPlacingBet, serverPhase } = get();
-    const user = useAuthStore.getState().user;
-
-    if (!user?.id) return false;
-    if (isPlacingBet) return false;
-    if (serverPhase !== 'BETTING_OPEN') return false;
+    const { roundNumber, selectedNumber, betAmount, isPlacingBet, serverPhase } = get();
+    if (isPlacingBet || serverPhase !== 'BETTING_OPEN') return false;
 
     set({ isPlacingBet: true });
-
     try {
-      const res = await apiClient.post('/api/game/bets', {
-        userId: user.id,
+      const { bet, walletBalance } = await placeBetTransaction(
+        roundNumber,
         selectedNumber,
-        amount: betAmount,
-      });
+        betAmount
+      );
 
-      if (res.data?.success) {
-        // Update wallet in authStore
-        if (typeof res.data.data?.walletBalance === 'number') {
-          useAuthStore.getState().setWalletBalance(res.data.data.walletBalance);
-        }
+      usePlayerStore.getState().setWalletBalance(walletBalance);
 
-        // Update myBets locally
-        set((state) => ({
-          myBets: [
-            ...state.myBets,
-            {
-              id: res.data.data.id,
-              selectedNumber: res.data.data.selectedNumber,
-              amount: res.data.data.amount,
-              status: res.data.data.status,
-            },
-          ],
+      set((state) => {
+        const updatedBets = [...state.myBets, bet];
+        return {
+          myBets: updatedBets,
+          betPools: computeBetPools(updatedBets),
           isPlacingBet: false,
-        }));
-
-        return true;
-      }
-      set({ isPlacingBet: false });
-      return false;
-    } catch (err: any) {
+        };
+      });
+      return true;
+    } catch (err) {
       set({ isPlacingBet: false });
       throw err;
     }
   },
 
-  rollWithResults: (serverDice: number[]) => {
+  rollWithResults: (dice: number[]) => {
     landedCount = 0;
-    const newDiceResults = serverDice.map((val, idx) => ({ id: idx, value: val }));
+    const newDiceResults = dice.map((val, idx) => ({ id: idx, value: val }));
     set({
       phase: 'rolling',
       gameState: 'rolling',
-      results: serverDice,
+      results: dice,
       diceResults: newDiceResults,
       score: null,
       rollCount: get().rollCount + 1,
-    });
-  },
-
-  updateRollingResults: (serverDice: number[]) => {
-    const newDiceResults = serverDice.map((val, idx) => ({ id: idx, value: val }));
-    set({
-      results: serverDice,
-      diceResults: newDiceResults,
     });
   },
 
@@ -294,12 +271,42 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
   },
 
-  toggleSound: () => set((s) => ({ soundEnabled: !s.soundEnabled })),
-  toggleHaptic: () => set((s) => ({ hapticEnabled: !s.hapticEnabled })),
-  setSelectedNumber: (n: number) => set(() => ({ selectedNumber: n })),
+  toggleSound: () => {
+    const nextSound = !get().soundEnabled;
+    const haptic = get().hapticEnabled;
+    set({ soundEnabled: nextSound });
+    updatePlayerPreferences(nextSound, haptic).catch(() => {});
+  },
+
+  toggleHaptic: () => {
+    const sound = get().soundEnabled;
+    const nextHaptic = !get().hapticEnabled;
+    set({ hapticEnabled: nextHaptic });
+    updatePlayerPreferences(sound, nextHaptic).catch(() => {});
+  },
+
+  setSelectedNumber: (n: number) => set({ selectedNumber: n }),
+
   setBetAmount: (amt: number | ((prev: number) => number)) =>
     set((state) => ({
       betAmount: typeof amt === 'function' ? amt(state.betAmount) : amt,
     })),
+
   closeWinModal: () => set({ winModalVisible: false }),
+
+  resetRoundState: async () => {
+    const nextRound = await getNextRoundNumber();
+    set({
+      roundNumber: nextRound,
+      serverPhase: 'BETTING_OPEN',
+      timeLeft: BET_TIME_SECONDS,
+      myBets: [],
+      betPools: {},
+      lastRoundUserResult: null,
+      phase: 'idle',
+      gameState: 'idle',
+      winModalVisible: false,
+      lastCelebratedRound: null,
+    });
+  },
 }));

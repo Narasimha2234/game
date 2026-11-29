@@ -10,33 +10,32 @@ import {
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useGameStore } from '../store/gameStore';
-import { useAuthStore } from '../store/authStore';
+import { usePlayerStore } from '../store/playerStore';
+import { Colors, SYMBOL_META } from '../constants/colors';
 
 const RollButton: React.FC = () => {
   const {
     phase,
     serverPhase,
-    mode,
-    stopMessage,
     hapticEnabled,
     placeBet,
     isPlacingBet,
     betAmount,
     selectedNumber,
   } = useGameStore();
-  const { walletBalance } = useAuthStore();
+  const { walletBalance } = usePlayerStore();
 
-  const isBettingOpen = serverPhase === 'BETTING_OPEN' && mode !== 'STOPPED';
-  const isRolling = phase === 'rolling' || phase === 'landing' || serverPhase === 'ROLLING';
+  const isBettingOpen = serverPhase === 'BETTING_OPEN';
+  const isRolling = serverPhase === 'ROLLING';
   const isDisabled = !isBettingOpen || isRolling || isPlacingBet;
 
   const handlePress = async () => {
     if (isDisabled) return;
 
-    if (betAmount < 1) {
+    if (betAmount < 10 || betAmount % 10 !== 0) {
       Alert.alert(
         'Invalid Bet Amount',
-        'Please enter a bet amount of at least ₹1 coin.',
+        'Please place bets in multiples of ₹10 (e.g. ₹10, ₹20, ₹50, ₹100).'
       );
       return;
     }
@@ -44,7 +43,7 @@ const RollButton: React.FC = () => {
     if (walletBalance < betAmount) {
       Alert.alert(
         'Insufficient Balance',
-        `You need ₹${betAmount} coins to place this bet. Current balance: ₹${walletBalance}.`,
+        `You need ₹${betAmount} chips to place this bet. Current balance: ₹${walletBalance}.\n\nTap the coin pill at the top to claim free chips!`
       );
       return;
     }
@@ -55,28 +54,23 @@ const RollButton: React.FC = () => {
 
     try {
       const success = await placeBet();
-      if (success) {
-        if (hapticEnabled && Platform.OS !== 'web') {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        }
+      if (success && hapticEnabled && Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
     } catch (err: any) {
-      Alert.alert(
-        'Bet Failed',
-        err?.response?.data?.message || err?.message || 'Could not place bet.',
-      );
+      Alert.alert('Bet Failed', err?.message || 'Could not place bet.');
     }
   };
 
-  let buttonText = 'PLACE BET';
-  if (isPlacingBet) buttonText = 'CONFIRMING BET...';
-  else if (isRolling) buttonText = 'ROLLING...';
-  else if (mode === 'STOPPED') buttonText = 'GAME PAUSED';
-  else if (serverPhase !== 'BETTING_OPEN') buttonText = 'BETTING CLOSED';
+  const symbolName = SYMBOL_META[selectedNumber]?.name || 'SYMBOL';
+  let buttonText = `PLACE ₹${betAmount} ON ${symbolName}`;
+  if (isPlacingBet) buttonText = 'PLACING BET...';
+  else if (isRolling) buttonText = 'DICE ROLLING...';
+  else if (serverPhase !== 'BETTING_OPEN') buttonText = 'ROUND SETTLING...';
 
   return (
     <View style={styles.wrapper}>
-      <View style={styles.buttonWrap}>
+      <View style={[styles.extrudedLip, isDisabled && styles.extrudedLipDisabled]}>
         <Pressable
           onPress={handlePress}
           style={({ pressed }) => [
@@ -88,96 +82,80 @@ const RollButton: React.FC = () => {
           <LinearGradient
             colors={
               isDisabled
-                ? ['#475569', '#334155', '#1e293b']
-                : ['#c084fc', '#9333ea', '#6d28d9']
+                ? ['#4C1D95', '#3B0764', '#2E1065']
+                : Colors.gradientButton
             }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
-            style={styles.gradient}
+            style={[styles.gradient, isDisabled && styles.gradientDisabled]}
           >
-            {/* Top highlight line for 3D metallic sheen effect */}
             <View style={styles.topSheen} />
-
             <Text style={[styles.label, isDisabled && styles.labelDisabled]}>
               {buttonText}
             </Text>
           </LinearGradient>
         </Pressable>
       </View>
-      {mode === 'STOPPED' && (
-        <Text style={styles.stoppedSubtext} numberOfLines={1}>
-          📢 {stopMessage || 'Game paused by admin'}
-        </Text>
-      )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   wrapper: {
-    paddingHorizontal: 16,
-    paddingVertical: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 4,
   },
-  buttonWrap: {
-    width: '100%',
-    borderRadius: 25,
-    overflow: 'hidden',
-    shadowColor: '#a855f7',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.75,
-    shadowRadius: 14,
+  extrudedLip: {
+    borderRadius: 18,
+    backgroundColor: '#9A3412',
+    paddingBottom: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
     elevation: 8,
   },
+  extrudedLipDisabled: {
+    backgroundColor: '#1E1B4B',
+    paddingBottom: 2,
+  },
   pressable: {
-    width: '100%',
+    borderRadius: 16,
+    overflow: 'hidden',
   },
   pressed: {
-    opacity: 0.88,
-    transform: [{ scale: 0.985 }],
+    transform: [{ translateY: 2 }],
   },
   gradient: {
-    height: 50,
-    borderRadius: 25,
-    paddingHorizontal: 20,
+    paddingVertical: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#FEF9C3',
+  },
+  gradientDisabled: {
+    borderColor: 'rgba(167, 139, 250, 0.35)',
   },
   topSheen: {
     position: 'absolute',
-    top: 0,
-    left: 20,
-    right: 20,
-    height: 1.5,
-    backgroundColor: 'rgba(255,255,255,0.5)',
-    borderRadius: 1,
+    top: 1,
+    left: 14,
+    right: 14,
+    height: '40%',
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    borderRadius: 12,
   },
   label: {
-    color: '#ffffff',
-    fontSize: 18,
+    color: '#3B150E',
+    fontSize: 15,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    letterSpacing: 2,
-    textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowOffset: { width: 0, height: 1.5 },
-    textShadowRadius: 4,
+    fontWeight: '800',
+    letterSpacing: 1.1,
   },
   labelDisabled: {
-    color: 'rgba(255,255,255,0.6)',
-  },
-  stoppedSubtext: {
-    color: '#fda4af',
-    fontSize: 10,
-    fontFamily: 'Outfit_600SemiBold',
-    marginTop: 4,
-    textAlign: 'center',
-    paddingHorizontal: 8,
+    color: '#E9D5FF',
   },
 });
 

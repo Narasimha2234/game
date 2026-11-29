@@ -1,21 +1,93 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   Platform,
+  Animated,
+  Modal,
+  Pressable,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useGameStore } from '../store/gameStore';
-import { useAuthStore } from '../store/authStore';
+import { usePlayerStore } from '../store/playerStore';
+import { useCoinAnimationStore } from '../store/coinAnimationStore';
 import { Colors } from '../constants/colors';
+import { LOGO_DIE_ASSET } from '../constants/diceFaces';
+import Icon3D from './Icon3D';
+import BackButton3D from './BackButton3D';
 
-const Header: React.FC = () => {
+interface HeaderProps {
+  onBack?: () => void;
+}
+
+const Header: React.FC<HeaderProps> = ({ onBack }) => {
   const { soundEnabled, hapticEnabled, toggleSound } = useGameStore();
-  const { user, walletBalance, refreshWallet, refillDemoWallet, logout } = useAuthStore();
+  const { player, walletBalance, refillWallet } = usePlayerStore();
+  const { setWalletAnchor, walletPulseTs, winCountUp, notifyWalletPulse } = useCoinAnimationStore();
 
-  const isDemo = !!(user?.isDemo || user?.email?.startsWith('demo_'));
+  const coinPillRef = useRef<View>(null);
+  const pulseScale = useRef(new Animated.Value(1)).current;
+  const [displayedBalance, setDisplayedBalance] = useState<number>(walletBalance);
+  const [vaultVisible, setVaultVisible] = useState(false);
+  const displayedBalanceRef = useRef<number>(walletBalance);
+  const lastWinTsRef = useRef<number>(0);
+
+  const measureWallet = () => {
+    coinPillRef.current?.measureInWindow((x, y, width, height) => {
+      if (width > 0 && height > 0) {
+        setWalletAnchor({ x: x + width * 0.25, y: y + height / 2 });
+      }
+    });
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(measureWallet, 200);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Pulse wallet pill when coins depart or arrive
+  useEffect(() => {
+    if (!walletPulseTs) return;
+    pulseScale.setValue(1.14);
+    Animated.spring(pulseScale, {
+      toValue: 1,
+      friction: 4,
+      tension: 140,
+      useNativeDriver: true,
+    }).start();
+  }, [walletPulseTs, pulseScale]);
+
+  // Smoothly count up wallet balance as winning coins arrive, or sync immediately otherwise
+  useEffect(() => {
+    if (winCountUp && winCountUp.ts !== lastWinTsRef.current && winCountUp.amount > 0) {
+      lastWinTsRef.current = winCountUp.ts;
+      const target = walletBalance;
+      const start = Math.max(0, target - winCountUp.amount);
+      const duration = 1100;
+      const startTime = Date.now();
+
+      const interval = setInterval(() => {
+        const elapsed = Date.now() - startTime;
+        const t = Math.min(1, elapsed / duration);
+        // Ease-out cubic count-up
+        const eased = 1 - Math.pow(1 - t, 3);
+        const current = Math.round(start + (target - start) * eased);
+        displayedBalanceRef.current = current;
+        setDisplayedBalance(current);
+        if (t >= 1) {
+          clearInterval(interval);
+        }
+      }, 30);
+
+      return () => clearInterval(interval);
+    } else {
+      displayedBalanceRef.current = walletBalance;
+      setDisplayedBalance(walletBalance);
+    }
+  }, [walletBalance, winCountUp]);
 
   const handleToggleSound = () => {
     if (hapticEnabled && Platform.OS !== 'web') {
@@ -24,223 +96,437 @@ const Header: React.FC = () => {
     toggleSound();
   };
 
-  const handleTapBalance = async () => {
+  const handleTapBalance = () => {
     if (hapticEnabled && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
-    if (isDemo) {
-      await refillDemoWallet();
-    } else {
-      refreshWallet();
+    setVaultVisible(true);
+  };
+
+  const handleClaimChips = async (amount: number) => {
+    if (hapticEnabled && Platform.OS !== 'web') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
+    await refillWallet(amount);
+    notifyWalletPulse();
+    setVaultVisible(false);
   };
 
   return (
-    <View style={styles.container}>
-      {/* Left: Brand Logo & Title */}
-      <View style={styles.brandBlock}>
-        <View style={styles.logoBadge}>
-          <Text style={styles.logoBadgeIcon}>🎲</Text>
-        </View>
-        <View style={styles.titleColumn}>
-          <View style={styles.titleRow}>
-            <Text style={styles.title}>GOOD</Text>
-            <Text style={styles.titleAccent}>GUDI</Text>
-            {isDemo && (
-              <View style={styles.demoBadge}>
-                <Text style={styles.demoBadgeText}>DEMO</Text>
-              </View>
-            )}
-          </View>
-          <Text style={styles.subtitle}>
-            {isDemo ? 'PRACTICE MODE • VIRTUAL CHIPS' : 'REAL-TIME DICE GAME'}
-          </Text>
-        </View>
-      </View>
-
-      {/* Right: Coin Balance Chip & Controls */}
-      <View style={styles.rightSection}>
-        {/* Coin Balance Chip */}
-        <TouchableOpacity
-          style={[styles.balanceChip, isDemo && styles.demoBalanceChip]}
-          onPress={handleTapBalance}
-          activeOpacity={0.8}
+    <View style={styles.wrapper}>
+      {/* Extruded 3D Wood Crest Shell */}
+      <View style={styles.woodLip}>
+        <LinearGradient
+          colors={Colors.gradientWood}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0, y: 1 }}
+          style={styles.woodBar}
         >
-          <Text style={styles.coinIcon}>{isDemo ? '🎮' : '🪙'}</Text>
-          <Text style={styles.balanceText}>
-            {Number(walletBalance).toLocaleString('en-IN')}
-          </Text>
-          <View style={[styles.plusBtn, isDemo && styles.demoPlusBtn]}>
-            <Text style={styles.plusText}>{isDemo ? '↻' : '₹'}</Text>
-          </View>
-        </TouchableOpacity>
+          <View style={styles.woodHighlight} />
+          <View style={[styles.rivet, styles.rivetL]} />
+          <View style={[styles.rivet, styles.rivetR]} />
 
-        {/* Exit Button for Demo Mode */}
-        {isDemo && (
-          <TouchableOpacity
-            style={styles.exitBtn}
-            onPress={() => logout()}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.exitBtnText}>Exit</Text>
-          </TouchableOpacity>
-        )}
+          {/* Left: Optional Back + Custom 3D Symbol-Face Die Logo + Brand */}
+          <View style={styles.brandBlock}>
+            {onBack && <BackButton3D onPress={onBack} />}
+            <Icon3D imageSource={LOGO_DIE_ASSET} size={40} variant="gold" />
+            <View style={styles.titleColumn}>
+              <View style={styles.titleRow}>
+                <Text style={styles.title}>GOOD</Text>
+                <Text style={styles.titleAccent}>GUDI</Text>
+              </View>
+              <View style={styles.playerPill}>
+                <Text style={styles.subtitle} numberOfLines={1}>
+                  🎪 {player?.name || 'Player'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Right: Sound Toggle + 3D Coin Vault Pill */}
+          <View style={styles.rightSection}>
+            <TouchableOpacity
+              onPress={handleToggleSound}
+              activeOpacity={0.75}
+              style={styles.soundBtn}
+            >
+              <Icon3D
+                emoji={soundEnabled ? '🔊' : '🔇'}
+                size={34}
+                variant={soundEnabled ? 'plum' : 'wood'}
+              />
+            </TouchableOpacity>
+
+            <Animated.View
+              ref={coinPillRef}
+              onLayout={measureWallet}
+              style={[styles.coinOuter, { transform: [{ scale: pulseScale }] }]}
+            >
+              <TouchableOpacity onPress={handleTapBalance} activeOpacity={0.82}>
+                <LinearGradient colors={['#2E1065', '#150628']} style={styles.coinPill}>
+                  <View style={styles.coinBadge}>
+                    <Text style={styles.coinEmoji}>🪙</Text>
+                  </View>
+                  <Text style={styles.balanceText}>
+                    {Number(displayedBalance).toLocaleString('en-IN')}
+                  </Text>
+                  <LinearGradient colors={Colors.gradientGold} style={styles.plusBtn}>
+                    <Text style={styles.plusText}>+</Text>
+                  </LinearGradient>
+                </LinearGradient>
+              </TouchableOpacity>
+            </Animated.View>
+          </View>
+        </LinearGradient>
       </View>
+
+      {/* Premium Mela Carnival Coin Vault Modal */}
+      <Modal
+        visible={vaultVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVaultVisible(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setVaultVisible(false)}>
+          <Pressable style={styles.modalShell} onPress={() => {}}>
+            <LinearGradient
+              colors={['#4C1D95', '#2E1065', '#1B0A2E']}
+              style={styles.modalCard}
+            >
+              <View style={styles.modalGloss} />
+
+              <Icon3D emoji="🪙" size={58} variant="gold" style={{ marginBottom: 8 }} />
+              <Text style={styles.modalTitle}>COIN VAULT</Text>
+              <Text style={styles.modalSubtitle}>Free offline festival chips</Text>
+
+              {/* Emerald Felt Current Balance Box */}
+              <LinearGradient colors={Colors.gradientFelt} style={styles.modalBalanceBox}>
+                <Text style={styles.modalBalanceLabel}>CURRENT BALANCE</Text>
+                <Text style={styles.modalBalanceValue}>
+                  ₹{Number(walletBalance).toLocaleString('en-IN')}
+                </Text>
+              </LinearGradient>
+
+              <Text style={styles.packHeading}>TAP A PACK TO ADD CHIPS</Text>
+              <View style={styles.packRow}>
+                {[1000, 5000, 10000].map((amt) => (
+                  <TouchableOpacity
+                    key={amt}
+                    style={styles.packLip}
+                    onPress={() => handleClaimChips(amt)}
+                    activeOpacity={0.85}
+                  >
+                    <LinearGradient colors={Colors.gradientGold} style={styles.packBtn}>
+                      <Text style={styles.packAmount}>+₹{amt.toLocaleString('en-IN')}</Text>
+                      <Text style={styles.packTag}>FREE</Text>
+                    </LinearGradient>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <TouchableOpacity
+                style={styles.closeBtn}
+                onPress={() => setVaultVisible(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.closeBtnText}>CLOSE</Text>
+              </TouchableOpacity>
+            </LinearGradient>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  wrapper: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 3,
+  },
+  woodLip: {
+    borderRadius: 20,
+    backgroundColor: '#240B06',
+    paddingBottom: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  woodBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: 'rgba(250, 204, 21, 0.55)',
+    overflow: 'hidden',
   },
+  woodHighlight: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 2,
+    backgroundColor: 'rgba(254, 240, 138, 0.4)',
+    borderRadius: 2,
+  },
+  rivet: {
+    position: 'absolute',
+    top: 6,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: Colors.gold,
+    opacity: 0.75,
+  },
+  rivetL: { left: 6 },
+  rivetR: { right: 6 },
   brandBlock: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flex: 1,
   },
-  logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(124,58,237,0.25)',
-    borderWidth: 1.5,
-    borderColor: Colors.accent,
+  backBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: Colors.accent,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 10,
-    elevation: 6,
-  },
-  logoBadgeIcon: {
-    fontSize: 20,
   },
   titleColumn: {
     justifyContent: 'center',
+    flex: 1,
+    gap: 2,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   title: {
-    color: '#ffffff',
-    fontSize: 18,
+    color: Colors.textPrimary,
+    fontSize: 17,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    letterSpacing: 1,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    textShadowColor: 'rgba(0,0,0,0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
   titleAccent: {
-    color: '#38bdf8',
-    fontSize: 18,
+    color: Colors.gold,
+    fontSize: 17,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    letterSpacing: 1,
-    marginLeft: 4,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    textShadowColor: 'rgba(0,0,0,0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  playerPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(25, 11, 40, 0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.28)',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
   },
   subtitle: {
-    color: 'rgba(148,163,184,0.7)',
-    fontSize: 9,
+    color: '#FDE68A',
+    fontSize: 9.5,
     fontFamily: 'Outfit_600SemiBold',
-    letterSpacing: 1,
+    letterSpacing: 0.4,
   },
   rightSection: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  balanceChip: {
+  soundBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coinOuter: {
+    borderRadius: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.4,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  coinPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(17,24,39,0.85)',
-    borderWidth: 1,
-    borderColor: 'rgba(124,58,237,0.35)',
-    borderRadius: 20,
-    paddingLeft: 8,
-    paddingRight: 4,
-    paddingVertical: 3,
     gap: 6,
+    paddingLeft: 5,
+    paddingRight: 5,
+    paddingVertical: 4,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: Colors.gold,
   },
-  coinIcon: {
+  coinBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(250, 204, 21, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coinEmoji: {
     fontSize: 14,
   },
   balanceText: {
-    color: '#ffffff',
-    fontSize: 13,
+    color: '#FEF9C3',
+    fontSize: 14,
     fontFamily: 'Outfit_700Bold',
     fontWeight: '700',
+    letterSpacing: 0.4,
   },
   plusBtn: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: '#7c3aed',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#FEF9C3',
   },
   plusText: {
-    color: '#ffffff',
+    color: '#3B150E',
     fontSize: 14,
-    fontFamily: 'Outfit_700Bold',
-    lineHeight: 16,
-  },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: 'rgba(17,24,39,0.7)',
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconBtnOff: {
-    opacity: 0.5,
-  },
-  soundIconText: {
-    fontSize: 14,
-  },
-  demoBadge: {
-    backgroundColor: '#f59e0b',
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    marginLeft: 6,
-  },
-  demoBadgeText: {
-    color: '#000000',
-    fontSize: 9,
     fontFamily: 'Outfit_700Bold',
     fontWeight: '800',
-    letterSpacing: 0.8,
+    lineHeight: 16,
   },
-  demoBalanceChip: {
-    borderColor: 'rgba(245, 158, 11, 0.45)',
-    backgroundColor: 'rgba(30, 27, 20, 0.9)',
-  },
-  demoPlusBtn: {
-    backgroundColor: '#f59e0b',
-  },
-  exitBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 12,
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.35)',
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(10, 4, 18, 0.84)',
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 20,
   },
-  exitBtnText: {
-    color: '#f87171',
-    fontSize: 11,
+  modalShell: {
+    width: '100%',
+    maxWidth: 340,
+    borderRadius: 26,
+    backgroundColor: '#240B06',
+    paddingBottom: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.65,
+    shadowRadius: 14,
+    elevation: 14,
+  },
+  modalCard: {
+    borderRadius: 24,
+    padding: 20,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: Colors.gold,
+    overflow: 'hidden',
+  },
+  modalGloss: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 2,
+    backgroundColor: 'rgba(254, 240, 138, 0.4)',
+  },
+  modalTitle: {
+    color: Colors.goldBright,
+    fontSize: 20,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
+    fontWeight: '800',
+    letterSpacing: 1.5,
+  },
+  modalSubtitle: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontFamily: 'Outfit_400Regular',
+    marginTop: 2,
+    marginBottom: 14,
+  },
+  modalBalanceBox: {
+    width: '100%',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: 'rgba(74, 222, 128, 0.5)',
+    marginBottom: 16,
+  },
+  modalBalanceLabel: {
+    color: '#A7F3D0',
+    fontSize: 10,
+    fontFamily: 'Outfit_700Bold',
+    letterSpacing: 1.1,
+  },
+  modalBalanceValue: {
+    color: '#4ADE80',
+    fontSize: 28,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  packHeading: {
+    color: '#FDE68A',
+    fontSize: 10,
+    fontFamily: 'Outfit_700Bold',
+    letterSpacing: 1,
+    marginBottom: 8,
+  },
+  packRow: {
+    flexDirection: 'row',
+    gap: 8,
+    width: '100%',
+    marginBottom: 16,
+  },
+  packLip: {
+    flex: 1,
+    borderRadius: 14,
+    backgroundColor: '#9A3412',
+    paddingBottom: 3,
+  },
+  packBtn: {
+    borderRadius: 13,
+    borderWidth: 1.2,
+    borderColor: '#FEF9C3',
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  packAmount: {
+    color: '#3B150E',
+    fontSize: 12.5,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '800',
+  },
+  packTag: {
+    color: '#78350F',
+    fontSize: 8.5,
+    fontFamily: 'Outfit_700Bold',
+    letterSpacing: 0.8,
+    marginTop: 1,
+  },
+  closeBtn: {
+    width: '100%',
+    paddingVertical: 11,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+  },
+  closeBtnText: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontFamily: 'Outfit_700Bold',
+    letterSpacing: 1.2,
   },
 });
 

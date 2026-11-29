@@ -8,24 +8,35 @@ import {
   Platform,
   Image,
   Pressable,
+  Animated,
+  Easing,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { Colors } from '../constants/colors';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Colors, SYMBOL_META } from '../constants/colors';
+import { DICE_FACE_ASSETS } from '../constants/diceFaces';
 import { useGameStore } from '../store/gameStore';
-import { useAuthStore } from '../store/authStore';
+import { usePlayerStore } from '../store/playerStore';
+import {
+  decomposeBetToCoins,
+  useCoinAnimationStore,
+} from '../store/coinAnimationStore';
 
-// Face images
-const FACE_MODULES = [
-  require('../../assets/dice-faces/png/bat.png'),
-  require('../../assets/dice-faces/png/dimond.png'),
-  require('../../assets/dice-faces/png/heart.png'),
-  require('../../assets/dice-faces/png/leaf.png'),
-  require('../../assets/dice-faces/png/tree.png'),
-  require('../../assets/dice-faces/png/WhatsApp Image 2026-09-05 at 12.09.12.png'),
+const FACE_MODULES = DICE_FACE_ASSETS;
+
+const PRESET_CHIPS: Array<{ value: number; colors: readonly [string, string]; border: string }> = [
+  { value: 10, colors: ['#14B8A6', '#0F766E'], border: '#99F6E4' },
+  { value: 50, colors: ['#3B82F6', '#1D4ED8'], border: '#BFDBFE' },
+  { value: 100, colors: ['#EC4899', '#BE185D'], border: '#FBCFE8' },
+  { value: 500, colors: ['#A855F7', '#6D28D9'], border: '#E9D5FF' },
 ];
 
-const FACE_NAMES = ['BAT', 'DIAMOND', 'HEART', 'LEAF', 'TREE', 'CROWN'];
-const PRESET_AMOUNTS = [10, 50, 100, 500, 1000];
+const CHIP_STYLES: Record<number, { colors: readonly [string, string]; border: string }> = {
+  10: { colors: ['#14B8A6', '#0F766E'], border: '#99F6E4' },
+  50: { colors: ['#3B82F6', '#1D4ED8'], border: '#BFDBFE' },
+  100: { colors: ['#EC4899', '#BE185D'], border: '#FBCFE8' },
+  500: { colors: ['#A855F7', '#6D28D9'], border: '#E9D5FF' },
+};
 
 const BettingControlPanel: React.FC = () => {
   const {
@@ -38,18 +49,108 @@ const BettingControlPanel: React.FC = () => {
     serverPhase,
   } = useGameStore();
 
-  const { walletBalance } = useAuthStore();
+  const { walletBalance } = usePlayerStore();
+  const { setTileAnchor, triggerBetFlight, lastLandedTile } = useCoinAnimationStore();
+
   const inputRef = useRef<TextInput>(null);
+  const tileRefs = useRef<Record<number, View | null>>({});
+  const prevBetsCountRef = useRef<number>(myBets.length);
 
   const [inputVal, setInputVal] = useState<string>(betAmount.toString());
   const [isFocused, setIsFocused] = useState<boolean>(false);
 
-  // Sync input string when betAmount changes externally (only when not actively typing)
+  // Per-tile bounce, coin-stack pop, and golden landing ripple
+  const tileScales = useRef<Record<number, Animated.Value>>({
+    1: new Animated.Value(1),
+    2: new Animated.Value(1),
+    3: new Animated.Value(1),
+    4: new Animated.Value(1),
+    5: new Animated.Value(1),
+    6: new Animated.Value(1),
+  }).current;
+  const stackScales = useRef<Record<number, Animated.Value>>({
+    1: new Animated.Value(1),
+    2: new Animated.Value(1),
+    3: new Animated.Value(1),
+    4: new Animated.Value(1),
+    5: new Animated.Value(1),
+    6: new Animated.Value(1),
+  }).current;
+  const rippleAnims = useRef<Record<number, Animated.Value>>({
+    1: new Animated.Value(0),
+    2: new Animated.Value(0),
+    3: new Animated.Value(0),
+    4: new Animated.Value(0),
+    5: new Animated.Value(0),
+    6: new Animated.Value(0),
+  }).current;
+
+  const measureTile = (num: number) => {
+    tileRefs.current[num]?.measureInWindow((x, y, width, height) => {
+      if (width > 0 && height > 0) {
+        setTileAnchor(num, { x: x + width / 2, y: y + height * 0.45 });
+      }
+    });
+  };
+
+  const measureAllTiles = () => {
+    [1, 2, 3, 4, 5, 6].forEach(measureTile);
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(measureAllTiles, 250);
+    return () => clearTimeout(timer);
+  }, []);
+
   useEffect(() => {
     if (!isFocused) {
-      setInputVal(betAmount > 0 ? betAmount.toString() : '1');
+      setInputVal(betAmount > 0 ? betAmount.toString() : '10');
     }
   }, [betAmount, isFocused]);
+
+  // Launch coins from top Wallet -> selected symbol tile when a new bet is placed
+  useEffect(() => {
+    const prevCount = prevBetsCountRef.current;
+    prevBetsCountRef.current = myBets.length;
+
+    if (myBets.length > prevCount && serverPhase === 'BETTING_OPEN') {
+      const latestBet = myBets[myBets.length - 1];
+      measureTile(latestBet.selectedNumber);
+      triggerBetFlight(latestBet.selectedNumber, latestBet.amount);
+    }
+  }, [myBets, serverPhase, triggerBetFlight]);
+
+  // Animate tile bounce + coin stack pop + golden ripple when a flying coin lands on a tile
+  useEffect(() => {
+    if (!lastLandedTile) return;
+    const { num } = lastLandedTile;
+    if (!tileScales[num]) return;
+
+    tileScales[num].setValue(1.07);
+    stackScales[num].setValue(1.38);
+    rippleAnims[num].setValue(0);
+
+    Animated.parallel([
+      Animated.spring(tileScales[num], {
+        toValue: 1,
+        friction: 4,
+        tension: 130,
+        useNativeDriver: true,
+      }),
+      Animated.spring(stackScales[num], {
+        toValue: 1,
+        friction: 4,
+        tension: 140,
+        useNativeDriver: true,
+      }),
+      Animated.timing(rippleAnims[num], {
+        toValue: 1,
+        duration: 450,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [lastLandedTile, tileScales, stackScales, rippleAnims]);
 
   const isBettingOpen = serverPhase === 'BETTING_OPEN';
 
@@ -73,7 +174,8 @@ const BettingControlPanel: React.FC = () => {
 
   const handleMaxBet = () => {
     triggerHaptic();
-    const maxAmount = walletBalance > 0 ? walletBalance : 1;
+    const floored = Math.floor(walletBalance / 10) * 10;
+    const maxAmount = floored >= 10 ? floored : 10;
     setBetAmount(maxAmount);
     setInputVal(maxAmount.toString());
     inputRef.current?.blur();
@@ -81,21 +183,17 @@ const BettingControlPanel: React.FC = () => {
 
   const handleAdjustBet = (delta: number) => {
     triggerHaptic();
-    const current = parseInt(inputVal, 10) || betAmount || 1;
-    const newAmt = Math.max(1, current + delta);
+    const current = parseInt(inputVal, 10) || betAmount || 10;
+    const snapped = Math.round((current + delta) / 10) * 10;
+    const newAmt = Math.max(10, snapped);
     setBetAmount(newAmt);
     setInputVal(newAmt.toString());
   };
 
   const handleInputChange = (text: string) => {
-    // Only allow numeric digits
     const cleaned = text.replace(/[^0-9]/g, '');
     setInputVal(cleaned);
-
-    if (cleaned === '') {
-      return;
-    }
-
+    if (cleaned === '') return;
     const parsed = parseInt(cleaned, 10);
     if (!isNaN(parsed) && parsed > 0) {
       setBetAmount(parsed);
@@ -105,162 +203,232 @@ const BettingControlPanel: React.FC = () => {
   const handleInputBlur = () => {
     setIsFocused(false);
     const parsed = parseInt(inputVal, 10);
-    if (isNaN(parsed) || parsed < 1) {
-      setBetAmount(1);
-      setInputVal('1');
+    if (isNaN(parsed) || parsed < 10) {
+      setBetAmount(10);
+      setInputVal('10');
     } else {
-      setBetAmount(parsed);
-      setInputVal(parsed.toString());
+      const snapped = Math.max(10, Math.round(parsed / 10) * 10);
+      setBetAmount(snapped);
+      setInputVal(snapped.toString());
     }
   };
 
-  const handleFocusInput = () => {
-    inputRef.current?.focus();
-  };
-
-  // Helper to sum user's placed bets on each face for the active round
-  const getUserBetOnFace = (faceNum: number) => {
-    const faceBets = myBets.filter((b) => b.selectedNumber === faceNum);
-    return faceBets.reduce((sum, b) => sum + b.amount, 0);
-  };
-
-  const isMaxActive = walletBalance > 0 && betAmount === walletBalance;
-
   return (
     <View style={styles.container}>
-      {/* 1. Header Row */}
-      <View style={styles.selectorHeader}>
-        <Text style={styles.selectorTitle}>PICK A FACE</Text>
-        <Text style={styles.selectorSubtitle}>
-          {isBettingOpen ? 'CHOOSE YOUR LUCKY FACE' : 'BETTING LOCKED'}
-        </Text>
-      </View>
+      {/* 2x3 Mela Carnival Symbol Betting Mat */}
+      <LinearGradient colors={['#3B150E', '#240C07']} style={styles.matFrame}>
+        <View style={styles.matGrid}>
+          {[1, 2, 3, 4, 5, 6].map((num) => {
+            const meta = SYMBOL_META[num];
+            const isSelected = selectedNumber === num;
+            const myBetOnNum = myBets
+              .filter((b) => b.selectedNumber === num)
+              .reduce((sum, b) => sum + b.amount, 0);
 
-      {/* 2. 6 Dice Faces Grid (Borderless Clean Icons) */}
-      <View style={styles.numberGrid}>
-        {FACE_MODULES.map((mod, idx) => {
-          const num = idx + 1;
-          const isSelected = selectedNumber === num;
-          const placedBetAmount = getUserBetOnFace(num);
+            const stackedCoins = myBetOnNum > 0 ? decomposeBetToCoins(myBetOnNum, 6) : [];
 
-          return (
-            <TouchableOpacity
-              key={num}
-              style={styles.faceTouchable}
-              onPress={() => handleSelectNumber(num)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.faceWrapper}>
-                {/* Selected Glow Aura */}
-                {isSelected ? (
-                  <View style={styles.selectedGlowWrap} pointerEvents="none">
-                    <Image source={mod} style={styles.glowImage} blurRadius={10} />
-                    <Image source={mod} style={[styles.faceImage, styles.selectedFaceImage]} />
-                  </View>
-                ) : (
-                  <Image source={mod} style={[styles.faceImage, !isBettingOpen && styles.mutedFaceImage]} />
-                )}
+            const rippleScale = rippleAnims[num].interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.4, 2.2],
+            });
+            const rippleOpacity = rippleAnims[num].interpolate({
+              inputRange: [0, 0.2, 1],
+              outputRange: [0, 0.75, 0],
+            });
 
-                {/* Face Label */}
-                <Text style={[styles.faceLabel, isSelected && styles.selectedFaceLabel]}>
-                  {FACE_NAMES[idx]}
-                </Text>
+            return (
+              <Animated.View
+                key={num}
+                ref={(el) => {
+                  tileRefs.current[num] = el as unknown as View | null;
+                }}
+                onLayout={() => measureTile(num)}
+                style={[
+                  styles.tileOuter,
+                  { transform: [{ scale: tileScales[num] }] },
+                  isSelected && {
+                    borderColor: Colors.goldBright,
+                    shadowColor: Colors.gold,
+                    shadowOpacity: 0.75,
+                    shadowRadius: 8,
+                    elevation: 8,
+                  },
+                ]}
+              >
+                <TouchableOpacity
+                  onPress={() => handleSelectNumber(num)}
+                  activeOpacity={0.82}
+                >
+                  <LinearGradient
+                    colors={meta.gradient}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[
+                      styles.tileInner,
+                      { borderColor: isSelected ? Colors.goldBright : `${meta.border}88` },
+                    ]}
+                  >
+                    <View style={styles.tileSheen} />
 
-                {/* Active Selection Underline Glow */}
-                {isSelected && <View style={styles.selectedIndicator} />}
+                    {/* Golden landing ripple burst */}
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.landingRipple,
+                        {
+                          opacity: rippleOpacity,
+                          transform: [{ scale: rippleScale }],
+                        },
+                      ]}
+                    />
 
-                {/* Placed Bet Badge */}
-                {placedBetAmount > 0 && (
-                  <View style={styles.placedBetBadge}>
-                    <Text style={styles.placedBetText}>₹{placedBetAmount}</Text>
-                  </View>
-                )}
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+                    {/* Stacked 3D Coins ONLY (no right-side amount text badge) */}
+                    {stackedCoins.length > 0 && (
+                      <Animated.View
+                        pointerEvents="none"
+                        style={[
+                          styles.tileCoinStack,
+                          { transform: [{ scale: stackScales[num] }] },
+                        ]}
+                      >
+                        {stackedCoins.map((denom, cIdx) => {
+                          const cStyle = CHIP_STYLES[denom] || CHIP_STYLES[10];
+                          return (
+                            <LinearGradient
+                              key={`${denom}_${cIdx}`}
+                              colors={cStyle.colors}
+                              style={[
+                                styles.miniTileCoin,
+                                {
+                                  borderColor: cStyle.border,
+                                  marginLeft: cIdx === 0 ? 0 : -10,
+                                  zIndex: cIdx + 1,
+                                },
+                              ]}
+                            >
+                              <Text style={styles.miniTileCoinText}>{denom}</Text>
+                            </LinearGradient>
+                          );
+                        })}
+                      </Animated.View>
+                    )}
 
-      {/* 3. Custom Bet Amount Input & Presets Section */}
-      <View style={styles.betSection}>
-        {/* Row 1: Amount Input Box with - / + Steppers */}
-        <View style={styles.inputRow}>
-          <TouchableOpacity
-            style={styles.adjustBtn}
-            onPress={() => handleAdjustBet(-10)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.adjustBtnText}>−</Text>
-          </TouchableOpacity>
+                    <View style={styles.symbolFrame}>
+                      <Image
+                        source={FACE_MODULES[num - 1]}
+                        style={styles.symbolImage}
+                        resizeMode="contain"
+                      />
+                    </View>
 
-          <Pressable
-            style={[styles.inputBox, isFocused && styles.inputBoxFocused]}
-            onPress={handleFocusInput}
-          >
-            <Text style={styles.currencyPrefix}>₹</Text>
-            <TextInput
-              ref={inputRef}
-              style={styles.textInput}
-              value={inputVal}
-              onChangeText={handleInputChange}
-              onFocus={() => setIsFocused(true)}
-              onBlur={handleInputBlur}
-              onSubmitEditing={handleInputBlur}
-              keyboardType="number-pad"
-              placeholder="1"
-              placeholderTextColor="#64748b"
-              maxLength={8}
-              selectTextOnFocus
-              returnKeyType="done"
-            />
-          </Pressable>
-
-          <TouchableOpacity
-            style={styles.adjustBtn}
-            onPress={() => handleAdjustBet(10)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.adjustBtnText}>+</Text>
-          </TouchableOpacity>
+                    <Text
+                      style={[
+                        styles.symbolLabel,
+                        isSelected && styles.symbolLabelActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {meta.name}
+                    </Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              </Animated.View>
+            );
+          })}
         </View>
+      </LinearGradient>
 
-        {/* Row 2: Preset Chips & MAX Option */}
-        <View style={styles.presetsRow}>
-          {PRESET_AMOUNTS.map((amt) => {
-            const isSelected = betAmount === amt;
+      {/* 3D Chip Selector + Custom Stake Row */}
+      <View style={styles.stakeDock}>
+        <View style={styles.chipsRow}>
+          {PRESET_CHIPS.map((chip) => {
+            const isActive = betAmount === chip.value;
             return (
               <TouchableOpacity
-                key={amt}
-                style={[styles.presetChip, isSelected && styles.presetChipActive]}
-                onPress={() => handleSetPreset(amt)}
+                key={chip.value}
+                onPress={() => handleSetPreset(chip.value)}
+                disabled={!isBettingOpen}
                 activeOpacity={0.8}
+                style={[
+                  styles.chipOuter,
+                  isActive && styles.chipOuterActive,
+                  !isBettingOpen && styles.disabledOpacity,
+                ]}
               >
-                <Text
+                <LinearGradient
+                  colors={chip.colors}
                   style={[
-                    styles.presetChipText,
-                    isSelected && styles.presetChipTextActive,
+                    styles.chipFace,
+                    { borderColor: isActive ? Colors.goldBright : chip.border },
                   ]}
                 >
-                  ₹{amt}
-                </Text>
+                  <View style={styles.chipDashedRing}>
+                    <Text style={styles.chipText}>{chip.value}</Text>
+                  </View>
+                </LinearGradient>
               </TouchableOpacity>
             );
           })}
 
-          {/* MAX Total Wallet Amount Preset */}
+          {/* MAX Chip */}
           <TouchableOpacity
-            style={[styles.presetChip, styles.presetMaxChip, isMaxActive && styles.presetMaxChipActive]}
             onPress={handleMaxBet}
+            disabled={!isBettingOpen}
             activeOpacity={0.8}
+            style={[
+              styles.chipOuter,
+              betAmount === Math.floor(walletBalance / 10) * 10 &&
+                walletBalance >= 10 &&
+                styles.chipOuterActive,
+              !isBettingOpen && styles.disabledOpacity,
+            ]}
           >
-            <Text
-              style={[
-                styles.presetMaxText,
-                isMaxActive && styles.presetMaxTextActive,
-              ]}
+            <LinearGradient
+              colors={Colors.gradientGold}
+              style={[styles.chipFace, { borderColor: '#FEF9C3' }]}
             >
-              MAX
-            </Text>
+              <View style={[styles.chipDashedRing, { borderColor: '#78350F' }]}>
+                <Text style={[styles.chipText, { color: '#3B150E', fontSize: 10 }]}>MAX</Text>
+              </View>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+
+        {/* Compact Stake Input Bar */}
+        <View style={styles.adjusterBar}>
+          <TouchableOpacity
+            style={styles.stepBtn}
+            onPress={() => handleAdjustBet(-10)}
+            disabled={!isBettingOpen}
+          >
+            <Text style={styles.stepBtnText}>−10</Text>
+          </TouchableOpacity>
+
+          <Pressable
+            onPress={() => inputRef.current?.focus()}
+            style={styles.stakeInputWrap}
+          >
+            <Text style={styles.rupeeSign}>₹</Text>
+            <TextInput
+              ref={inputRef}
+              style={styles.stakeInput}
+              value={inputVal}
+              onChangeText={handleInputChange}
+              onFocus={() => setIsFocused(true)}
+              onBlur={handleInputBlur}
+              keyboardType="number-pad"
+              editable={isBettingOpen}
+              maxLength={7}
+              selectTextOnFocus
+            />
+          </Pressable>
+
+          <TouchableOpacity
+            style={styles.stepBtn}
+            onPress={() => handleAdjustBet(10)}
+            disabled={!isBettingOpen}
+          >
+            <Text style={styles.stepBtnText}>+10</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -270,233 +438,204 @@ const BettingControlPanel: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 16,
-    paddingVertical: 2,
-    gap: 6,
+    paddingHorizontal: 12,
+    gap: 8,
   },
-  selectorHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 1,
+  matFrame: {
+    borderRadius: 18,
+    padding: 8,
+    borderWidth: 1.5,
+    borderColor: 'rgba(250, 204, 21, 0.45)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 8,
   },
-  selectorTitle: {
-    color: '#38bdf8',
-    fontSize: 9,
-    fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    letterSpacing: 0.8,
-  },
-  selectorSubtitle: {
-    color: Colors.accentLight,
-    fontSize: 8,
-    fontFamily: 'Outfit_600SemiBold',
-    letterSpacing: 0.5,
-  },
-  numberGrid: {
+  matGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 4,
     justifyContent: 'space-between',
+    rowGap: 7,
   },
-  faceTouchable: {
-    width: '31%',
-    height: 58,
+  tileOuter: {
+    width: '32%',
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  tileInner: {
+    borderRadius: 12,
+    borderWidth: 1.2,
+    paddingVertical: 7,
+    paddingHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'transparent',
+    overflow: 'hidden',
   },
-  faceWrapper: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-    width: '100%',
-    height: '100%',
-  },
-  faceImage: {
-    width: 44,
-    height: 44,
-    backgroundColor: 'transparent',
-    resizeMode: 'contain',
-  },
-  selectedFaceImage: {
-    transform: [{ scale: 1.1 }],
-  },
-  mutedFaceImage: {
-    opacity: 0.75,
-  },
-  selectedGlowWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  glowImage: {
+  tileSheen: {
     position: 'absolute',
-    width: 50,
-    height: 50,
-    transform: [{ scale: 1.25 }],
-    tintColor: '#38bdf8',
-    opacity: 0.9,
-  },
-  faceLabel: {
-    color: 'rgba(255,255,255,0.7)',
-    fontSize: 8,
-    fontFamily: 'Outfit_700Bold',
-    letterSpacing: 0.5,
-    marginTop: 1,
-  },
-  selectedFaceLabel: {
-    color: '#38bdf8',
-    fontFamily: 'Outfit_700Bold',
-  },
-  selectedIndicator: {
-    position: 'absolute',
-    bottom: -1,
-    width: 20,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: '#38bdf8',
-  },
-  placedBetBadge: {
-    position: 'absolute',
-    top: -2,
+    top: 0,
+    left: 6,
     right: 6,
-    backgroundColor: '#22c55e',
-    borderRadius: 8,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
+    height: '35%',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+  },
+  tileCoinStack: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 5,
+  },
+  miniTileCoin: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.8,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.5,
     shadowRadius: 2,
     elevation: 4,
   },
-  placedBetText: {
-    color: '#000000',
-    fontSize: 8,
+  miniTileCoinText: {
+    color: '#FFFFFF',
+    fontSize: 7.5,
     fontFamily: 'Outfit_700Bold',
     fontWeight: '800',
   },
-  betSection: {
-    marginTop: 4,
-    gap: 6,
+  landingRipple: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 2.5,
+    borderColor: Colors.goldBright,
+    backgroundColor: 'rgba(250, 204, 21, 0.25)',
+    zIndex: 2,
   },
-  inputRow: {
-    flexDirection: 'row',
+  symbolFrame: {
+    width: 46,
+    height: 46,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    marginBottom: 2,
   },
-  adjustBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: 'rgba(30,27,75,0.9)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(124,58,237,0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#7c3aed',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 4,
-    elevation: 4,
+  symbolImage: {
+    width: 44,
+    height: 44,
   },
-  adjustBtnText: {
-    color: '#ffffff',
-    fontSize: 20,
+  symbolLabel: {
+    color: '#FFFBEB',
+    fontSize: 10,
     fontFamily: 'Outfit_700Bold',
-    lineHeight: 22,
+    letterSpacing: 0.6,
   },
-  inputBox: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(11,15,30,0.95)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(124,58,237,0.6)',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    height: 38,
-    gap: 4,
+  symbolLabelActive: {
+    color: Colors.goldBright,
   },
-  inputBoxFocused: {
-    borderColor: '#38bdf8',
-    backgroundColor: 'rgba(15,23,42,0.98)',
-    shadowColor: '#38bdf8',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 8,
-  },
-  currencyPrefix: {
-    color: '#38bdf8',
-    fontSize: 16,
-    fontFamily: 'Outfit_700Bold',
-    fontWeight: '800',
-  },
-  textInput: {
-    flex: 1,
-    color: '#ffffff',
-    fontSize: 16,
-    fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    paddingVertical: 0,
-    height: '100%',
-  },
-  presetsRow: {
+  stakeDock: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 4,
+    gap: 8,
   },
-  presetChip: {
-    flex: 1,
-    backgroundColor: 'rgba(17,24,39,0.85)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
-    borderRadius: 8,
-    height: 30,
+  chipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chipOuter: {
+    borderRadius: 21,
+    paddingBottom: 3,
+    backgroundColor: '#1B0A2E',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.45,
+    shadowRadius: 3,
+    elevation: 4,
+  },
+  chipOuterActive: {
+    transform: [{ translateY: -2 }],
+    shadowColor: Colors.gold,
+    shadowOpacity: 0.7,
+    shadowRadius: 6,
+  },
+  chipFace: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  presetChipActive: {
-    backgroundColor: 'rgba(56,189,248,0.22)',
-    borderColor: '#38bdf8',
-    shadowColor: '#38bdf8',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.5,
-    shadowRadius: 4,
+  chipDashedRing: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255,255,255,0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  presetChipText: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 11,
-    fontFamily: 'Outfit_600SemiBold',
-  },
-  presetChipTextActive: {
-    color: '#38bdf8',
-    fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-  },
-  presetMaxChip: {
-    backgroundColor: 'rgba(236,72,153,0.15)',
-    borderColor: 'rgba(236,72,153,0.5)',
-  },
-  presetMaxChipActive: {
-    backgroundColor: '#ec4899',
-    borderColor: '#f472b6',
-    shadowColor: '#ec4899',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.8,
-    shadowRadius: 6,
-  },
-  presetMaxText: {
-    color: '#f472b6',
-    fontSize: 11,
+  chipText: {
+    color: '#FFFFFF',
+    fontSize: 10,
     fontFamily: 'Outfit_700Bold',
     fontWeight: '800',
   },
-  presetMaxTextActive: {
-    color: '#ffffff',
-    fontWeight: '900',
+  disabledOpacity: {
+    opacity: 0.5,
+  },
+  adjusterBar: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(59, 21, 14, 0.9)',
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(250, 204, 21, 0.38)',
+    paddingHorizontal: 4,
+    paddingVertical: 4,
+    justifyContent: 'space-between',
+  },
+  stepBtn: {
+    backgroundColor: 'rgba(250, 204, 21, 0.16)',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  stepBtnText: {
+    color: Colors.goldBright,
+    fontSize: 11,
+    fontFamily: 'Outfit_700Bold',
+  },
+  stakeInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flex: 1,
+  },
+  rupeeSign: {
+    color: Colors.gold,
+    fontSize: 13,
+    fontFamily: 'Outfit_700Bold',
+    marginRight: 2,
+  },
+  stakeInput: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontFamily: 'Outfit_700Bold',
+    minWidth: 32,
+    textAlign: 'center',
+    paddingVertical: 0,
   },
 });
 

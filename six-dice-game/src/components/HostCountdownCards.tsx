@@ -2,29 +2,52 @@ import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Animated } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useGameStore } from '../store/gameStore';
+import { Colors } from '../constants/colors';
 
 const HostCountdownCards: React.FC = () => {
-  const { serverPhase, timeLeft, roundNumber, mode } = useGameStore();
+  const {
+    serverPhase,
+    timeLeft,
+    roundNumber,
+    betTimeSeconds,
+    rollTimeSeconds,
+    intervalTimeSeconds,
+  } = useGameStore();
 
-  const isBettingOpen = serverPhase === 'BETTING_OPEN' && mode !== 'STOPPED';
+  const isBettingOpen = serverPhase === 'BETTING_OPEN';
   const isRolling = serverPhase === 'ROLLING';
-  const isStopped = mode === 'STOPPED';
 
-  // Pulse animation for the countdown ring
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const progressAnim = useRef(new Animated.Value(1)).current;
+
+  const totalDuration = isBettingOpen
+    ? betTimeSeconds
+    : isRolling
+    ? rollTimeSeconds
+    : intervalTimeSeconds;
+
+  const progressRatio = Math.max(0, Math.min(1, timeLeft / Math.max(1, totalDuration)));
+
+  useEffect(() => {
+    Animated.timing(progressAnim, {
+      toValue: progressRatio,
+      duration: 450,
+      useNativeDriver: false,
+    }).start();
+  }, [progressRatio, progressAnim]);
 
   useEffect(() => {
     if (isBettingOpen || isRolling) {
       const loop = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
-            toValue: 1.08,
-            duration: 700,
+            toValue: 1.07,
+            duration: 600,
             useNativeDriver: true,
           }),
           Animated.timing(pulseAnim, {
             toValue: 1,
-            duration: 700,
+            duration: 600,
             useNativeDriver: true,
           }),
         ])
@@ -32,74 +55,105 @@ const HostCountdownCards: React.FC = () => {
       loop.start();
       return () => loop.stop();
     }
-  }, [isBettingOpen, isRolling]);
+  }, [isBettingOpen, isRolling, pulseAnim]);
 
-  // Dynamic Theme Colors
-  let badgeColor = '#4ade80';
-  let badgeBorder = 'rgba(74, 222, 128, 0.4)';
-  let statusText = 'BET OPEN';
-  let ringBg = 'rgba(34, 197, 94, 0.15)';
+  let badgeColor = '#4ADE80';
+  let barColors: readonly [string, string] = ['#4ADE80', '#16A34A'];
+  let statusText = 'BETS OPEN';
+  let phaseHint = 'Tap symbols to place chips';
 
-  if (isStopped) {
-    badgeColor = '#f87171';
-    badgeBorder = 'rgba(248, 113, 113, 0.4)';
-    statusText = 'PAUSED';
-    ringBg = 'rgba(239, 68, 68, 0.15)';
-  } else if (isRolling) {
-    badgeColor = '#fde047';
-    badgeBorder = 'rgba(253, 224, 71, 0.4)';
+  if (isRolling) {
+    badgeColor = '#FACC15';
+    barColors = ['#FDE047', '#EA580C'];
     statusText = 'ROLLING';
-    ringBg = 'rgba(234, 179, 8, 0.15)';
+    phaseHint = 'Dice rolling on table...';
   } else if (serverPhase === 'SETTLED') {
-    badgeColor = '#c084fc';
-    badgeBorder = 'rgba(192, 132, 252, 0.4)';
+    badgeColor = '#F472B6';
+    barColors = ['#F472B6', '#9333EA'];
     statusText = 'SETTLED';
-    ringBg = 'rgba(168, 85, 247, 0.15)';
+    phaseHint = 'Next round starting...';
   }
 
+  const isUrgent = isBettingOpen && timeLeft <= 5;
+  if (isUrgent) {
+    badgeColor = '#FB7185';
+    barColors = ['#FB7185', '#E11D48'];
+  }
+
+  const barWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%'],
+  });
+
   return (
-    <View style={styles.flankingContainer}>
-      {/* LEFT FLANKING CARD: Active Round Number */}
-      <View style={[styles.flankCard, { borderColor: badgeBorder }]}>
+    <View style={styles.container}>
+      {/* Extruded 3D Marquee Shell */}
+      <View style={styles.marqueeLip}>
         <LinearGradient
-          colors={['rgba(15, 23, 42, 0.92)', 'rgba(8, 11, 24, 0.95)']}
-          style={styles.cardInner}
+          colors={['#2E1065', '#1F0B3A', '#150628']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[styles.marqueeBody, { borderColor: `${badgeColor}77` }]}
         >
-          <Text style={styles.cardHeaderLabel}>ROUND</Text>
-          <Text style={styles.roundValue}>#{roundNumber}</Text>
-          <View style={[styles.statusPill, { backgroundColor: ringBg, borderColor: badgeBorder }]}>
-            <View style={[styles.statusDot, { backgroundColor: badgeColor }]} />
-            <Text style={[styles.statusPillText, { color: badgeColor }]}>{statusText}</Text>
+          <View style={styles.topGloss} />
+
+          {/* Left: 3D Brass Round Shield */}
+          <View style={styles.shieldLip}>
+            <LinearGradient colors={Colors.gradientGold} style={styles.shieldFace}>
+              <Text style={styles.shieldLabel}>ROUND</Text>
+              <Text style={styles.shieldNumber}>#{roundNumber}</Text>
+            </LinearGradient>
           </View>
-        </LinearGradient>
-      </View>
 
-      {/* CENTER AREA IS COMPLETELY CLEAR (Dealer Face is 100% visible) */}
-      <View style={styles.centerClearSpace} pointerEvents="none" />
+          {/* Center: Live Phase Pill + Animated Progress Bar */}
+          <View style={styles.centerStage}>
+            <View style={styles.statusRow}>
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    backgroundColor: `${badgeColor}22`,
+                    borderColor: `${badgeColor}99`,
+                  },
+                ]}
+              >
+                <View style={[styles.statusDot, { backgroundColor: badgeColor }]} />
+                <Text style={[styles.statusText, { color: badgeColor }]}>{statusText}</Text>
+              </View>
+              <Text style={styles.hintText} numberOfLines={1}>
+                {phaseHint}
+              </Text>
+            </View>
 
-      {/* RIGHT FLANKING CARD: Phase Timer Countdown */}
-      <View style={[styles.flankCard, { borderColor: badgeBorder }]}>
-        <LinearGradient
-          colors={['rgba(15, 23, 42, 0.92)', 'rgba(8, 11, 24, 0.95)']}
-          style={styles.cardInner}
-        >
-          <Text style={styles.cardHeaderLabel}>
-            {isBettingOpen ? 'CLOSING IN' : isRolling ? 'ROLLING' : 'NEXT ROUND'}
-          </Text>
+            {/* Progress Track */}
+            <View style={styles.progressTrack}>
+              <Animated.View style={[styles.progressFillWrap, { width: barWidth }]}>
+                <LinearGradient
+                  colors={barColors}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.progressFill}
+                />
+              </Animated.View>
+            </View>
+          </View>
 
+          {/* Right: 3D Recessed Countdown Dial */}
           <Animated.View
             style={[
-              styles.timerRing,
-              { borderColor: badgeColor, backgroundColor: ringBg },
+              styles.dialOuter,
+              {
+                borderColor: badgeColor,
+                shadowColor: badgeColor,
+              },
               (isBettingOpen || isRolling) && { transform: [{ scale: pulseAnim }] },
             ]}
           >
-            <Text style={styles.timerValue}>{isStopped ? '—' : `${timeLeft}s`}</Text>
+            <LinearGradient colors={['#1A0836', '#0D041C']} style={styles.dialInner}>
+              <Text style={[styles.timerValue, { color: badgeColor }]}>{timeLeft}</Text>
+              <Text style={styles.timerUnit}>SEC</Text>
+            </LinearGradient>
           </Animated.View>
-
-          <Text style={[styles.phaseSubtext, { color: badgeColor }]}>
-            {isBettingOpen ? 'ACCEPTING' : isRolling ? 'LOCK' : 'WAIT'}
-          </Text>
         </LinearGradient>
       </View>
     </View>
@@ -107,89 +161,149 @@ const HostCountdownCards: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-  flankingContainer: {
-    position: 'absolute',
-    top: 4,
-    left: 12,
-    right: 12,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    zIndex: 15,
+  container: {
+    paddingHorizontal: 12,
+    paddingVertical: 3,
   },
-  flankCard: {
-    width: 92,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    overflow: 'hidden',
-    shadowColor: '#000000',
+  marqueeLip: {
+    borderRadius: 18,
+    backgroundColor: '#0E041C',
+    paddingBottom: 3,
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.7,
+    shadowOpacity: 0.45,
     shadowRadius: 6,
-    elevation: 8,
+    elevation: 7,
   },
-  cardInner: {
-    paddingVertical: 6,
-    paddingHorizontal: 6,
+  marqueeBody: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    gap: 10,
+    overflow: 'hidden',
   },
-  centerClearSpace: {
-    flex: 1, // Leaves center completely open so dealer face is 100% clear
+  topGloss: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 1.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
   },
-  cardHeaderLabel: {
-    color: 'rgba(255, 255, 255, 0.65)',
-    fontSize: 8,
-    fontFamily: 'Outfit_700Bold',
-    letterSpacing: 0.5,
-    marginBottom: 2,
-    textAlign: 'center',
+  shieldLip: {
+    borderRadius: 12,
+    backgroundColor: '#78350F',
+    paddingBottom: 2.5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.4,
+    shadowRadius: 3,
+    elevation: 4,
   },
-  roundValue: {
-    color: '#ffffff',
-    fontSize: 13,
+  shieldFace: {
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#FEF9C3',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: 'center',
+  },
+  shieldLabel: {
+    color: '#78350F',
+    fontSize: 7.5,
     fontFamily: 'Outfit_700Bold',
     fontWeight: '800',
-    marginBottom: 3,
+    letterSpacing: 1,
+  },
+  shieldNumber: {
+    color: '#3B150E',
+    fontSize: 14,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '800',
+  },
+  centerStage: {
+    flex: 1,
+    gap: 6,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 8,
     borderWidth: 1,
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    gap: 3,
   },
   statusDot: {
-    width: 4.5,
-    height: 4.5,
-    borderRadius: 2.5,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
-  statusPillText: {
-    fontSize: 7.5,
-    fontFamily: 'Outfit_700Bold',
-    letterSpacing: 0.4,
-  },
-  timerRing: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 2,
-  },
-  timerValue: {
-    color: '#ffffff',
-    fontSize: 11,
+  statusText: {
+    fontSize: 9.5,
     fontFamily: 'Outfit_700Bold',
     fontWeight: '800',
+    letterSpacing: 0.7,
   },
-  phaseSubtext: {
-    fontSize: 7.5,
+  hintText: {
+    color: '#E9D5FF',
+    fontSize: 10.5,
+    fontFamily: 'Outfit_500Medium',
+    flex: 1,
+  },
+  progressTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    overflow: 'hidden',
+  },
+  progressFillWrap: {
+    height: '100%',
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    flex: 1,
+  },
+  dialOuter: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 2,
+    padding: 2,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.65,
+    shadowRadius: 6,
+    elevation: 6,
+  },
+  dialInner: {
+    flex: 1,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timerValue: {
+    fontSize: 15,
     fontFamily: 'Outfit_700Bold',
-    letterSpacing: 0.4,
+    fontWeight: '800',
+    lineHeight: 16,
+  },
+  timerUnit: {
+    color: '#A78BFA',
+    fontSize: 7,
+    fontFamily: 'Outfit_700Bold',
+    letterSpacing: 0.6,
   },
 });
 

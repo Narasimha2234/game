@@ -1,155 +1,209 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   StatusBar,
-  ScrollView,
   TouchableOpacity,
-  Alert,
+  TextInput,
+  Animated,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAuthStore } from '../store/authStore';
+import { usePlayerStore } from '../store/playerStore';
 import { useGameStore } from '../store/gameStore';
 import { Colors } from '../constants/colors';
+import { DICE_FACE_BY_NUMBER } from '../constants/diceFaces';
+import Icon3D from '../components/Icon3D';
+import BackButton3D from '../components/BackButton3D';
 
-const ProfileScreen: React.FC = () => {
-  const { user, walletBalance, refreshWallet, logout } = useAuthStore();
+const HERO_HEIGHT = 172;
+
+interface ProfileScreenProps {
+  onBack?: () => void;
+  onOpenHistory?: () => void;
+}
+
+const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onOpenHistory }) => {
+  const { player, walletBalance, updateName } = usePlayerStore();
   const { soundEnabled, hapticEnabled, toggleSound, toggleHaptic } = useGameStore();
 
-  const handleLogout = () => {
-    Alert.alert(
-      'Sign Out',
-      'Are you sure you want to log out of Goodgudi?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Log Out',
-          style: 'destructive',
-          onPress: () => logout(),
-        },
-      ]
-    );
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState(player?.name || 'Player');
+  const scrollY = useRef(new Animated.Value(0)).current;
+
+  const handleSaveName = async () => {
+    await updateName(nameInput);
+    setIsEditingName(false);
   };
 
-  const joinedDate = user?.createdAt
-    ? new Date(user.createdAt).toLocaleDateString('en-IN', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      })
-    : 'Recently';
+  // Smooth parallax transforms for the hero card
+  const heroTranslateY = scrollY.interpolate({
+    inputRange: [-80, 0, 140],
+    outputRange: [24, 0, -45],
+    extrapolate: 'clamp',
+  });
+  const heroScale = scrollY.interpolate({
+    inputRange: [-80, 0, 140],
+    outputRange: [1.08, 1, 0.94],
+    extrapolate: 'clamp',
+  });
+  const heroOpacity = scrollY.interpolate({
+    inputRange: [0, 130],
+    outputRange: [1, 0.35],
+    extrapolate: 'clamp',
+  });
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="light-content" backgroundColor="#080b18" />
+      <StatusBar barStyle="light-content" backgroundColor={Colors.backgroundDeep} />
       <LinearGradient
-        colors={['#080b18', '#0d1030', '#111827']}
+        colors={Colors.gradientCanopy}
         style={StyleSheet.absoluteFill}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
       />
 
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <Text style={styles.title}>PLAYER ACCOUNT</Text>
-          <Text style={styles.subtitle}>Profile details & preferences</Text>
-        </View>
-
-        <ScrollView contentContainerStyle={styles.content}>
-          {/* Player avatar & level badge card */}
-          <View style={styles.profileCard}>
-            <LinearGradient
-              colors={['rgba(56,189,248,0.15)', 'rgba(30,27,75,0.4)']}
-              style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
-            />
-            <View style={styles.avatarWrap}>
-              <Text style={styles.avatarText}>
-                {user?.name ? user.name.charAt(0).toUpperCase() : '🎲'}
-              </Text>
-            </View>
-            <Text style={styles.playerName}>{user?.name || 'Active Player'}</Text>
-            <View style={styles.rankBadge}>
-              <Text style={styles.rankText}>
-                {user?.role === 'admin' ? '⭐ GAME ADMINISTRATOR' : '🎲 REGISTERED PLAYER'}
-              </Text>
-            </View>
+        {/* Top Navigation Row */}
+        {onBack && (
+          <View style={styles.navBar}>
+            <BackButton3D onPress={onBack} label="Home" />
           </View>
+        )}
 
+        {/* Parallax Hero Profile Header */}
+        <Animated.View
+          style={[
+            styles.heroParallaxWrap,
+            {
+              opacity: heroOpacity,
+              transform: [{ translateY: heroTranslateY }, { scale: heroScale }],
+            },
+          ]}
+        >
+          <View style={styles.heroLip}>
+            <LinearGradient colors={Colors.gradientWood} style={styles.heroCard}>
+              <View style={styles.topGloss} />
+              <View style={styles.heroGlow} pointerEvents="none" />
+
+              <Icon3D
+                imageSource={DICE_FACE_BY_NUMBER[6]}
+                size={68}
+                variant="gold"
+              />
+
+              {isEditingName ? (
+                <View style={styles.nameEditRow}>
+                  <TextInput
+                    style={styles.nameInput}
+                    value={nameInput}
+                    onChangeText={setNameInput}
+                    maxLength={20}
+                    autoFocus
+                    placeholder="Player name"
+                    placeholderTextColor={Colors.textMuted}
+                  />
+                  <TouchableOpacity style={styles.saveNameBtn} onPress={handleSaveName}>
+                    <Text style={styles.saveNameText}>Save</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => {
+                    setNameInput(player?.name || 'Player');
+                    setIsEditingName(true);
+                  }}
+                  style={styles.nameRow}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.playerName} numberOfLines={1}>
+                    {player?.name || 'Player'}
+                  </Text>
+                  <View style={styles.editPill}>
+                    <Text style={styles.editBadge}>✎ Edit</Text>
+                  </View>
+                </TouchableOpacity>
+              )}
+
+              <Text style={styles.heroSubtitle}>Goodgudi Player</Text>
+            </LinearGradient>
+          </View>
+        </Animated.View>
+
+        <Animated.ScrollView
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={Animated.event(
+            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+            { useNativeDriver: true }
+          )}
+        >
           {/* Wallet Balance Card */}
-          <View style={styles.walletCard}>
-            <LinearGradient
-              colors={['rgba(16, 185, 129, 0.15)', 'rgba(6, 78, 59, 0.3)']}
-              style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
-            />
-            <View style={styles.walletHeader}>
-              <Text style={styles.walletLabel}>CURRENT WALLET BALANCE</Text>
-              <TouchableOpacity onPress={() => refreshWallet()}>
-                <Text style={styles.walletRefresh}>↻ Refresh</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.walletAmount}>
-              ₹{Number(walletBalance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-            </Text>
-            <Text style={styles.walletSubtext}>Available for bets in Goodgudi</Text>
+          <View style={styles.vaultLip}>
+            <LinearGradient colors={Colors.gradientFelt} style={styles.vaultCard}>
+              <View style={styles.vaultLeft}>
+                <Text style={styles.vaultLabel}>MY WALLET</Text>
+                <Text style={styles.vaultAmount}>
+                  ₹{Number(walletBalance).toLocaleString('en-IN')}
+                </Text>
+                <Text style={styles.vaultSub}>Saved offline on your device</Text>
+              </View>
+              <Icon3D emoji="🪙" size={44} variant="gold" />
+            </LinearGradient>
           </View>
 
-          {/* Account Details Section */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>ACCOUNT DETAILS</Text>
+          {/* Game History Navigation Card */}
+          {onOpenHistory && (
+            <TouchableOpacity
+              style={styles.historyCard}
+              onPress={onOpenHistory}
+              activeOpacity={0.82}
+            >
+              <View style={styles.settingLeft}>
+                <Icon3D emoji="📜" size={38} variant="teal" />
+                <View>
+                  <Text style={styles.settingLabel}>Game History</Text>
+                  <Text style={styles.historySub}>View your wins, bets & chip refills</Text>
+                </View>
+              </View>
+              <Text style={styles.chevron}>→</Text>
+            </TouchableOpacity>
+          )}
 
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Mobile Number</Text>
-              <Text style={styles.detailValue}>{user?.mobile || '—'}</Text>
-            </View>
-
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Email Address</Text>
-              <Text style={styles.detailValue}>{user?.email || '—'}</Text>
-            </View>
-
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Account Status</Text>
-              <Text style={styles.detailActive}>
-                {user?.isActive !== false ? '● Active' : '○ Inactive'}
-              </Text>
-            </View>
-
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Member Since</Text>
-              <Text style={styles.detailValue}>{joinedDate}</Text>
-            </View>
-          </View>
-
-          {/* Gaming Preferences */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>GAME AUDIO & HAPTICS</Text>
-
-            <TouchableOpacity style={styles.settingRow} onPress={toggleSound}>
-              <Text style={styles.settingLabel}>Sound Effects (SFX)</Text>
-              <Text style={soundEnabled ? styles.settingOn : styles.settingOff}>
-                {soundEnabled ? 'ENABLED' : 'MUTED'}
-              </Text>
+          {/* Game Settings */}
+          <Text style={styles.sectionHeading}>GAME SETTINGS</Text>
+          <View style={styles.settingsCard}>
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={toggleSound}
+              activeOpacity={0.8}
+            >
+              <View style={styles.settingLeft}>
+                <Icon3D emoji={soundEnabled ? '🔊' : '🔇'} size={36} variant="plum" />
+                <Text style={styles.settingLabel}>Sound Effects</Text>
+              </View>
+              <View style={[styles.switchTrack, soundEnabled && styles.switchTrackOn]}>
+                <View style={[styles.switchThumb, soundEnabled && styles.switchThumbOn]} />
+              </View>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.settingRow} onPress={toggleHaptic}>
-              <Text style={styles.settingLabel}>Haptic Feedback</Text>
-              <Text style={hapticEnabled ? styles.settingOn : styles.settingOff}>
-                {hapticEnabled ? 'ENABLED' : 'DISABLED'}
-              </Text>
+            <TouchableOpacity
+              style={[styles.settingRow, { borderBottomWidth: 0 }]}
+              onPress={toggleHaptic}
+              activeOpacity={0.8}
+            >
+              <View style={styles.settingLeft}>
+                <Icon3D emoji="📳" size={36} variant="teal" />
+                <Text style={styles.settingLabel}>Vibration</Text>
+              </View>
+              <View style={[styles.switchTrack, hapticEnabled && styles.switchTrackOn]}>
+                <View style={[styles.switchThumb, hapticEnabled && styles.switchThumbOn]} />
+              </View>
             </TouchableOpacity>
           </View>
-
-          {/* Logout Button */}
-          <TouchableOpacity
-            style={styles.logoutButton}
-            onPress={handleLogout}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.logoutText}>🚪 SIGN OUT</Text>
-          </TouchableOpacity>
-        </ScrollView>
+        </Animated.ScrollView>
       </SafeAreaView>
     </View>
   );
@@ -158,190 +212,260 @@ const ProfileScreen: React.FC = () => {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#080b18',
+    backgroundColor: Colors.backgroundDeep,
   },
   safeArea: {
     flex: 1,
   },
-  header: {
-    paddingHorizontal: 24,
-    paddingVertical: 14,
+  navBar: {
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    zIndex: 10,
   },
-  title: {
-    color: Colors.textPrimary,
-    fontSize: 22,
-    fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    letterSpacing: 1.5,
-  },
-  subtitle: {
-    color: Colors.textSecondary,
-    fontSize: 12,
-    fontFamily: 'Outfit_400Regular',
-    marginTop: 2,
-  },
-  content: {
-    paddingHorizontal: 20,
-    paddingBottom: 24,
-    gap: 14,
-  },
-  profileCard: {
-    borderRadius: 20,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.3)',
+  backRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    overflow: 'hidden',
+    alignSelf: 'flex-start',
+    gap: 8,
   },
-  avatarWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(124,58,237,0.3)',
-    borderWidth: 2,
-    borderColor: Colors.accent,
+  backText: {
+    color: Colors.textPrimary,
+    fontSize: 15,
+    fontFamily: 'Outfit_700Bold',
+  },
+  heroParallaxWrap: {
+    position: 'absolute',
+    top: 96,
+    left: 14,
+    right: 14,
+    zIndex: 1,
+  },
+  heroLip: {
+    borderRadius: 24,
+    backgroundColor: '#240B06',
+    paddingBottom: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.5,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  heroCard: {
+    height: HERO_HEIGHT,
+    borderRadius: 22,
+    padding: 18,
+    borderWidth: 1.5,
+    borderColor: 'rgba(250, 204, 21, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
+    gap: 8,
+    overflow: 'hidden',
   },
-  avatarText: {
-    fontSize: 28,
-    color: '#ffffff',
-    fontFamily: 'Outfit_700Bold',
+  topGloss: {
+    position: 'absolute',
+    top: 0,
+    left: 18,
+    right: 18,
+    height: 1.5,
+    backgroundColor: 'rgba(254, 240, 138, 0.38)',
+  },
+  heroGlow: {
+    position: 'absolute',
+    top: -40,
+    width: 220,
+    height: 120,
+    borderRadius: 110,
+    backgroundColor: 'rgba(250, 204, 21, 0.12)',
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
   },
   playerName: {
     color: Colors.textPrimary,
-    fontSize: 18,
+    fontSize: 21,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
+    fontWeight: '800',
+    flexShrink: 1,
   },
-  rankBadge: {
-    marginTop: 4,
-    backgroundColor: 'rgba(124,58,237,0.25)',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 10,
+  editPill: {
+    backgroundColor: 'rgba(250, 204, 21, 0.16)',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: 'rgba(250, 204, 21, 0.4)',
   },
-  rankText: {
-    color: Colors.accentLight,
+  editBadge: {
+    color: Colors.goldBright,
     fontSize: 10,
     fontFamily: 'Outfit_600SemiBold',
-    letterSpacing: 1,
   },
-  walletCard: {
-    borderRadius: 20,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-    overflow: 'hidden',
+  nameEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: '85%',
   },
-  walletHeader: {
+  nameInput: {
+    flex: 1,
+    backgroundColor: 'rgba(25, 11, 40, 0.9)',
+    borderWidth: 1.5,
+    borderColor: Colors.gold,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    color: '#ffffff',
+    fontSize: 15,
+    fontFamily: 'Outfit_600SemiBold',
+  },
+  saveNameBtn: {
+    backgroundColor: Colors.gold,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  saveNameText: {
+    color: '#3B150E',
+    fontSize: 12,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '800',
+  },
+  heroSubtitle: {
+    color: '#FDE68A',
+    fontSize: 12,
+    fontFamily: 'Outfit_500Medium',
+    letterSpacing: 0.4,
+  },
+  content: {
+    paddingTop: HERO_HEIGHT + 58,
+    paddingHorizontal: 14,
+    paddingBottom: 28,
+    gap: 14,
+  },
+  historyCard: {
+    backgroundColor: Colors.glassBackground,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: 'rgba(20, 184, 166, 0.45)',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  walletLabel: {
-    color: '#6ee7b7',
+  historySub: {
+    color: Colors.textSecondary,
+    fontSize: 11,
+    fontFamily: 'Outfit_400Regular',
+    marginTop: 1,
+  },
+  chevron: {
+    color: Colors.goldBright,
+    fontSize: 18,
+    fontFamily: 'Outfit_700Bold',
+  },
+  vaultLip: {
+    borderRadius: 20,
+    backgroundColor: '#042319',
+    paddingBottom: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.45,
+    shadowRadius: 6,
+    elevation: 6,
+  },
+  vaultCard: {
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: 'rgba(74, 222, 128, 0.5)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  vaultLeft: {
+    flex: 1,
+  },
+  vaultLabel: {
+    color: '#A7F3D0',
     fontSize: 10,
-    fontFamily: 'Outfit_600SemiBold',
+    fontFamily: 'Outfit_700Bold',
     letterSpacing: 1,
   },
-  walletRefresh: {
-    color: '#34d399',
-    fontSize: 11,
-    fontFamily: 'Outfit_500Medium',
-  },
-  walletAmount: {
-    color: '#34d399',
-    fontSize: 26,
+  vaultAmount: {
+    color: '#4ADE80',
+    fontSize: 28,
     fontFamily: 'Outfit_700Bold',
-    fontWeight: '700',
-    marginTop: 4,
+    fontWeight: '800',
+    marginTop: 2,
   },
-  walletSubtext: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 10,
+  vaultSub: {
+    color: 'rgba(255, 251, 235, 0.72)',
+    fontSize: 11,
     fontFamily: 'Outfit_400Regular',
     marginTop: 2,
   },
-  section: {
-    borderRadius: 20,
-    backgroundColor: 'rgba(17,24,39,0.7)',
+  sectionHeading: {
+    color: '#FDE68A',
+    fontSize: 11,
+    fontFamily: 'Outfit_700Bold',
+    letterSpacing: 1.2,
+    marginTop: 4,
+    paddingHorizontal: 4,
+  },
+  settingsCard: {
+    backgroundColor: Colors.glassBackground,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: Colors.glassBorder,
-    padding: 16,
-    gap: 10,
-  },
-  sectionTitle: {
-    color: Colors.textMuted,
-    fontSize: 11,
-    fontFamily: 'Outfit_600SemiBold',
-    letterSpacing: 1.2,
-    marginBottom: 2,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.04)',
-  },
-  detailLabel: {
-    color: Colors.textSecondary,
-    fontSize: 13,
-    fontFamily: 'Outfit_400Regular',
-  },
-  detailValue: {
-    color: Colors.textPrimary,
-    fontSize: 13,
-    fontFamily: 'Outfit_600SemiBold',
-  },
-  detailActive: {
-    color: '#34d399',
-    fontSize: 12,
-    fontFamily: 'Outfit_600SemiBold',
+    paddingHorizontal: 14,
   },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingVertical: 13,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.04)',
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  settingLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   settingLabel: {
     color: Colors.textPrimary,
-    fontSize: 13,
-    fontFamily: 'Outfit_500Medium',
-  },
-  settingOn: {
-    color: '#34d399',
-    fontSize: 12,
-    fontFamily: 'Outfit_700Bold',
-  },
-  settingOff: {
-    color: Colors.textMuted,
-    fontSize: 12,
+    fontSize: 14,
     fontFamily: 'Outfit_600SemiBold',
   },
-  logoutButton: {
-    borderRadius: 16,
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
-    paddingVertical: 14,
-    alignItems: 'center',
+  switchTrack: {
+    width: 48,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    padding: 3,
     justifyContent: 'center',
-    marginTop: 6,
   },
-  logoutText: {
-    color: '#f87171',
-    fontSize: 13,
-    fontFamily: 'Outfit_700Bold',
-    letterSpacing: 1.5,
+  switchTrackOn: {
+    backgroundColor: '#22C55E',
+  },
+  switchThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FFFBEB',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.35,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  switchThumbOn: {
+    alignSelf: 'flex-end',
   },
 });
 
