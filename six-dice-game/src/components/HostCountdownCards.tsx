@@ -14,13 +14,16 @@ const HostCountdownCards: React.FC = () => {
     intervalTimeSeconds,
   } = useGameStore();
 
+  const isShaking = serverPhase === 'SHAKING';
   const isBettingOpen = serverPhase === 'BETTING_OPEN';
   const isRolling = serverPhase === 'ROLLING';
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const progressAnim = useRef(new Animated.Value(1)).current;
 
-  const totalDuration = isBettingOpen
+  const totalDuration = isShaking
+    ? 5
+    : isBettingOpen
     ? betTimeSeconds
     : isRolling
     ? rollTimeSeconds
@@ -62,11 +65,16 @@ const HostCountdownCards: React.FC = () => {
   let statusText = 'BETS OPEN';
   let phaseHint = 'Tap symbols to place chips';
 
-  if (isRolling) {
+  if (isShaking) {
     badgeColor = '#FACC15';
     barColors = ['#FDE047', '#EA580C'];
-    statusText = 'ROLLING';
-    phaseHint = 'Dice rolling on table...';
+    statusText = 'SHAKING BOX';
+    phaseHint = 'Dealer is shaking the dice...';
+  } else if (isRolling) {
+    badgeColor = '#FACC15';
+    barColors = ['#FDE047', '#EA580C'];
+    statusText = 'LIFTING BOX';
+    phaseHint = 'Revealing dice on table...';
   } else if (serverPhase === 'SETTLED') {
     badgeColor = '#F472B6';
     barColors = ['#F472B6', '#9333EA'];

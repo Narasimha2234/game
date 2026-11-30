@@ -1,12 +1,12 @@
 import { Controller, Get, Optional } from '@nestjs/common';
 import { AppService } from './app.service.js';
-import { DatabaseService } from './common/database.service.js';
+import { RoomService } from './modules/room/room.service.js';
 
 @Controller()
 export class AppController {
   constructor(
     private readonly appService: AppService,
-    @Optional() private readonly databaseService?: DatabaseService,
+    @Optional() private readonly roomService?: RoomService,
   ) {}
 
   @Get()
@@ -18,20 +18,11 @@ export class AppController {
   getHealth() {
     return {
       status: 'ok',
+      message: 'GoodGudi Room Backend is healthy and running',
+      service: 'goodgudi-room-backend',
+      activeRooms: this.roomService?.getActiveRoomCount() ?? 0,
+      uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     };
   }
-
-  @Get('db-status')
-  getDbStatus() {
-    if (!this.databaseService) {
-      return {
-        status: 'Disconnected',
-        connected: false,
-      };
-    }
-
-    return this.databaseService.getConnectionStatus();
-  }
 }
-

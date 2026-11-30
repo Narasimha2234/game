@@ -36,9 +36,7 @@ import { useGameStore } from '../store/gameStore';
 import { usePlayerStore } from '../store/playerStore';
 import { adManager } from '../ads/adManager';
 
-interface RewardsScreenProps {
-  onBack: () => void;
-}
+import { useRouter } from 'expo-router';
 
 type Kind = 'seven' | 'bar' | 'dollar' | 'crown' | 'heart' | 'diamond' | 'leaf' | 'bat';
 
@@ -83,7 +81,8 @@ function payout([a, b, c]: Kind[]): number {
   return 0;
 }
 
-const RewardsScreen: React.FC<RewardsScreenProps> = ({ onBack }) => {
+const RewardsScreen: React.FC = () => {
+  const router = useRouter();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { walletBalance, refillWallet } = usePlayerStore();
@@ -185,7 +184,7 @@ const RewardsScreen: React.FC<RewardsScreenProps> = ({ onBack }) => {
 
       {/* Top Bar */}
       <View style={styles.topBar}>
-        <BackButton3D onPress={onBack} />
+        <BackButton3D onPress={() => router.back()} />
         <MarqueeLights fast={spinning} />
         <TouchableOpacity onPress={toggleSound} activeOpacity={0.8}>
           <Icon3D

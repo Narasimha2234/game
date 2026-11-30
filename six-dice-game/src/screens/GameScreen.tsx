@@ -12,9 +12,8 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import Header from '../components/Header';
-import HostCountdownCards from '../components/HostCountdownCards';
-import DiceGrid from '../components/DiceGrid';
+import BackButton3D from '../components/BackButton3D';
+import DealerTableStage from '../components/DealerTableStage';
 import BettingControlPanel from '../components/BettingControlPanel';
 import RollButton from '../components/RollButton';
 import ParticleField from '../components/ParticleField';
@@ -37,11 +36,10 @@ const FACE_NAMES: Record<number, string> = {
 
 const FACE_IMAGES = DICE_FACE_BY_NUMBER;
 
-interface GameScreenProps {
-  onBack?: () => void;
-}
+import { useRouter } from 'expo-router';
 
-export default function GameScreen({ onBack }: GameScreenProps) {
+export default function GameScreen() {
+  const router = useRouter();
   const {
     tickGameLoop,
     winModalVisible,
@@ -49,12 +47,24 @@ export default function GameScreen({ onBack }: GameScreenProps) {
     closeWinModal,
     hapticEnabled,
     serverPhase,
+    roundNumber,
+    results,
     timeLeft,
   } = useGameStore();
   const { walletBalance } = usePlayerStore();
   const triggerWinFlight = useCoinAnimationStore((s) => s.triggerWinFlight);
+  const setWalletAnchor = useCoinAnimationStore((s) => s.setWalletAnchor);
   const winFlightRoundRef = useRef<number | null>(null);
   const winAmountBoxRef = useRef<View>(null);
+  const walletPillRef = useRef<View>(null);
+
+  const measureWallet = () => {
+    walletPillRef.current?.measureInWindow((x, y, width, height) => {
+      if (width > 0 && height > 0) {
+        setWalletAnchor({ x: x + width / 2, y: y + height / 2 });
+      }
+    });
+  };
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -66,7 +76,8 @@ export default function GameScreen({ onBack }: GameScreenProps) {
   useEffect(() => {
     if (
       winModalVisible &&
-      (serverPhase === 'BETTING_OPEN' ||
+      (serverPhase === 'SHAKING' ||
+        serverPhase === 'BETTING_OPEN' ||
         serverPhase === 'ROLLING' ||
         (serverPhase === 'SETTLED' && timeLeft <= 1))
     ) {
@@ -144,33 +155,45 @@ export default function GameScreen({ onBack }: GameScreenProps) {
             <AdBanner />
           </View>
 
-          {/* 1. Carved Toy-Wood Header HUD */}
-          <Header onBack={onBack} />
+          {/* 1. Minimal Top HUD: Left Back Button + Right Wallet */}
+          <View style={styles.topHud}>
+            <BackButton3D onPress={() => router.back()} />
 
-          {/* 2. Round & Phase Countdown Arch */}
-          <HostCountdownCards />
-
-          {/* 3. Open Lacquered Wood & Emerald Felt Gaming Table */}
-          <View style={styles.tableWrapper}>
-            <LinearGradient
-              colors={Colors.gradientWood}
-              style={styles.woodTableFrame}
+            <View
+              ref={walletPillRef}
+              onLayout={measureWallet}
+              style={styles.walletHud}
             >
-              {/* Gold corner rivets for board-game craftsmanship */}
-              <View style={[styles.rivet, styles.rivetTL]} />
-              <View style={[styles.rivet, styles.rivetTR]} />
-              <View style={[styles.rivet, styles.rivetBL]} />
-              <View style={[styles.rivet, styles.rivetBR]} />
+              <Text style={styles.walletHudLabel}>🪙 WALLET</Text>
+              <Text style={styles.walletHudValue}>
+                ₹{walletBalance.toLocaleString('en-IN')}
+              </Text>
+            </View>
+          </View>
 
-              {/* Flat open emerald felt table surface so dice roll freely and settle */}
-              <LinearGradient
-                colors={Colors.gradientFelt}
-                style={styles.feltTableSurface}
-              >
-                <View style={styles.feltInnerBorder} pointerEvents="none" />
-                <DiceGrid />
-              </LinearGradient>
-            </LinearGradient>
+          {/* 2. Minimal Status & Timer Bar (no round number, no slider) */}
+          <View style={styles.marquee}>
+            <Text style={styles.phaseText}>
+              {serverPhase === 'SHAKING'
+                ? 'SHAKING BOX...'
+                : serverPhase === 'BETTING_OPEN'
+                ? 'PLACE BETS'
+                : serverPhase === 'ROLLING'
+                ? 'LIFTING BOX...'
+                : 'ROUND REVEALED'}
+            </Text>
+            <View style={styles.timerBadge}>
+              <Text style={styles.timerText}>{timeLeft}s</Text>
+            </View>
+          </View>
+
+          {/* 3. Dealer & Emerald Felt Gaming Table */}
+          <View style={styles.tableWrapper}>
+            <DealerTableStage
+              phase={serverPhase}
+              roundNumber={roundNumber}
+              diceResults={serverPhase === 'SETTLED' ? results : []}
+            />
           </View>
 
           {/* 4. 2x3 Symbol Betting Mat & 3D Chips */}
@@ -350,6 +373,64 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'space-between',
     paddingBottom: 4,
+  },
+  topHud: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  walletHud: {
+    backgroundColor: 'rgba(13, 61, 41, 0.88)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(52, 211, 153, 0.45)',
+    alignItems: 'flex-end',
+  },
+  walletHudLabel: {
+    color: '#A7F3D0',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  walletHudValue: {
+    color: Colors.goldBright,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  marquee: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 10,
+    marginBottom: 4,
+    backgroundColor: 'rgba(18, 8, 34, 0.82)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: Colors.glassBorder,
+  },
+  phaseText: {
+    color: Colors.textPrimary,
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  timerBadge: {
+    backgroundColor: 'rgba(236, 72, 153, 0.25)',
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  timerText: {
+    color: '#F9A8D4',
+    fontSize: 12,
+    fontWeight: '900',
   },
   topAdSlot: {
     height: 52,

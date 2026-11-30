@@ -196,8 +196,27 @@ function smootherstep(t: number): number {
   return c * c * c * (c * (c * 6 - 15) + 10);
 }
 
-const DiceGrid: React.FC = () => {
-  const { diceResults, serverPhase, rollCount, rollTimeSeconds, onDiceLanded } = useGameStore();
+export interface DiceGridProps {
+  overrideDiceResults?: { id?: number; value: number }[];
+  overrideServerPhase?: 'BETTING' | 'LOCKED' | 'ROLLING' | 'SETTLED';
+  overrideRollCount?: number;
+  overrideRollTimeSeconds?: number;
+  overrideOnDiceLanded?: () => void;
+}
+
+const DiceGrid: React.FC<DiceGridProps> = ({
+  overrideDiceResults,
+  overrideServerPhase,
+  overrideRollCount,
+  overrideRollTimeSeconds,
+  overrideOnDiceLanded,
+}) => {
+  const storeState = useGameStore();
+  const diceResults = overrideDiceResults ?? storeState.diceResults;
+  const serverPhase = overrideServerPhase ?? storeState.serverPhase;
+  const rollCount = overrideRollCount ?? storeState.rollCount;
+  const rollTimeSeconds = overrideRollTimeSeconds ?? storeState.rollTimeSeconds;
+  const onDiceLanded = overrideOnDiceLanded ?? storeState.onDiceLanded;
   const { playLand, playRoll } = useGameAudio();
 
   const playLandRef = useRef(playLand);

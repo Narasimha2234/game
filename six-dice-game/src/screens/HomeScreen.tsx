@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -6,7 +6,6 @@ import {
   StatusBar,
   TouchableOpacity,
   ImageBackground,
-  Animated,
   Platform,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,55 +16,57 @@ import { DICE_FACE_BY_NUMBER } from '../constants/diceFaces';
 import { usePlayerStore } from '../store/playerStore';
 import { useGameStore } from '../store/gameStore';
 import { adManager } from '../ads/adManager';
+import { useRouter } from 'expo-router';
 import Icon3D from '../components/Icon3D';
 import AdBanner from '../components/AdBanner';
 
-export type AppScreen = 'home' | 'game' | 'profile' | 'history' | 'rewards';
+export type AppScreen =
+  | 'home'
+  | 'game'
+  | 'profile'
+  | 'history'
+  | 'rewards'
+  | 'room_entry'
+  | 'room_lobby'
+  | 'room_game'
+  | 'room_summary';
+
+const SCREEN_TO_ROUTE: Record<AppScreen, string> = {
+  home: '/',
+  game: '/game',
+  profile: '/profile',
+  history: '/history',
+  rewards: '/rewards',
+  room_entry: '/room/entry',
+  room_lobby: '/room/lobby',
+  room_game: '/room/game',
+  room_summary: '/room/summary',
+};
 
 const HOME_BG_PORTRAIT = require('../../assets/images/home_bg_portrait.png');
 
-interface HomeScreenProps {
-  onNavigate: (screen: AppScreen) => void;
-}
-
-const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
+const HomeScreen: React.FC = () => {
+  const router = useRouter();
   const { player, walletBalance, refillWallet } = usePlayerStore();
   const { hapticEnabled } = useGameStore();
 
   const [isLoadingRewardAd, setIsLoadingRewardAd] = useState(false);
   const [rewardNotice, setRewardNotice] = useState<string | null>(null);
-  const playPulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     adManager.preloadRewarded();
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(playPulse, {
-          toValue: 1.03,
-          duration: 950,
-          useNativeDriver: true,
-        }),
-        Animated.timing(playPulse, {
-          toValue: 1,
-          duration: 950,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
-    pulseLoop.start();
-    return () => pulseLoop.stop();
-  }, [playPulse]);
+  }, []);
 
   const navigateWithHaptic = (screen: AppScreen) => {
     if (hapticEnabled && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
+    const route = SCREEN_TO_ROUTE[screen] as any;
     if (screen === 'game') {
-      adManager.showGameStartInterstitial(() => onNavigate('game'));
+      adManager.showGameStartInterstitial(() => router.push(route));
       return;
     }
-    onNavigate(screen);
+    router.push(route);
   };
 
   const showNotice = (msg: string) => {
@@ -209,11 +210,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
 
             </View>
 
-            <Animated.View style={{ transform: [{ scale: playPulse }] }}>
+            <View style={styles.ctaRow}>
               <TouchableOpacity
                 onPress={() => navigateWithHaptic('game')}
                 activeOpacity={0.88}
-                style={styles.playLip}
+                style={[styles.playLip, styles.ctaHalf]}
               >
                 <LinearGradient
                   colors={Colors.gradientButton}
@@ -222,10 +223,26 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
                   style={styles.playBtn}
                 >
                   <View style={styles.playSheen} />
-                  <Text style={styles.playText}>PLAY NOW</Text>
+                  <Text style={styles.playText}>🎲 SOLO</Text>
                 </LinearGradient>
               </TouchableOpacity>
-            </Animated.View>
+
+              <TouchableOpacity
+                onPress={() => navigateWithHaptic('room_entry')}
+                activeOpacity={0.88}
+                style={[styles.roomLip, styles.ctaHalf]}
+              >
+                <LinearGradient
+                  colors={Colors.gradientGold}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.playBtn}
+                >
+                  <View style={styles.playSheen} />
+                  <Text style={styles.roomText}>🎪 ROOM</Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            </View>
           </View>
         </SafeAreaView>
       </ImageBackground>
@@ -487,6 +504,14 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontFamily: 'Outfit_600SemiBold',
   },
+  ctaRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+  },
+  ctaHalf: {
+    flex: 1,
+  },
   playLip: {
     borderRadius: 22,
     backgroundColor: '#9A3412',
@@ -496,6 +521,23 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.45,
     shadowRadius: 12,
     elevation: 10,
+  },
+  roomLip: {
+    borderRadius: 22,
+    backgroundColor: '#92400E',
+    paddingBottom: 5,
+    shadowColor: Colors.gold,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  roomText: {
+    color: '#1C0A04',
+    fontSize: 18,
+    fontFamily: 'Outfit_700Bold',
+    fontWeight: '900',
+    letterSpacing: 1.4,
   },
   playBtn: {
     borderRadius: 20,

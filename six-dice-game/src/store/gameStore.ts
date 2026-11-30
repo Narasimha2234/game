@@ -11,7 +11,7 @@ import {
 import { calculateScore, ScoreResult } from '../game/scoringSystem';
 import { usePlayerStore } from './playerStore';
 
-export type LocalGamePhase = 'BETTING_OPEN' | 'ROLLING' | 'SETTLED';
+export type LocalGamePhase = 'SHAKING' | 'BETTING_OPEN' | 'ROLLING' | 'SETTLED';
 export type LocalGameMode = 'AUTOMATIC';
 
 export interface DiceItem {
@@ -22,8 +22,9 @@ export interface DiceItem {
 export type MyBet = BetRecord;
 export type LastRoundUserResult = RoundSettlementUserResult;
 
-const BET_TIME_SECONDS = 20;
-const ROLL_TIME_SECONDS = 6;
+const SHAKE_TIME_SECONDS = 5;
+const BET_TIME_SECONDS = 15;
+const ROLL_TIME_SECONDS = 2;
 const SETTLED_TIME_SECONDS = 6;
 
 function rollSixDice(): number[] {
@@ -94,9 +95,9 @@ let isTicking = false;
 
 export const useGameStore = create<GameState>((set, get) => ({
   roundNumber: 1001,
-  serverPhase: 'BETTING_OPEN',
+  serverPhase: 'SHAKING',
   mode: 'AUTOMATIC',
-  timeLeft: BET_TIME_SECONDS,
+  timeLeft: SHAKE_TIME_SECONDS,
   betTimeSeconds: BET_TIME_SECONDS,
   rollTimeSeconds: ROLL_TIME_SECONDS,
   intervalTimeSeconds: SETTLED_TIME_SECONDS,
@@ -133,6 +134,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     const pendingBets = await getPendingBetsForRound(nextRound);
     set((state) => ({
       roundNumber: nextRound,
+      serverPhase: 'SHAKING',
+      timeLeft: SHAKE_TIME_SECONDS,
+      results: rollSixDice(),
       myBets: pendingBets,
       betPools: computeBetPools(pendingBets),
       soundEnabled: soundEnabled ?? state.soundEnabled,
@@ -160,15 +164,13 @@ export const useGameStore = create<GameState>((set, get) => ({
         return;
       }
 
-      // Phase transitions when countdown reaches 0
-      if (state.serverPhase === 'BETTING_OPEN') {
-        const rolledDice = rollSixDice();
-        state.rollWithResults(rolledDice);
+      // Phase transitions when countdown reaches 0 (100% offline, pre-rolled before betting)
+      if (state.serverPhase === 'SHAKING') {
         set({
-          serverPhase: 'ROLLING',
-          timeLeft: state.rollTimeSeconds,
+          serverPhase: 'BETTING_OPEN',
+          timeLeft: state.betTimeSeconds,
         });
-      } else if (state.serverPhase === 'ROLLING') {
+      } else if (state.serverPhase === 'BETTING_OPEN' || state.serverPhase === 'ROLLING') {
         const { roundNumber, results, intervalTimeSeconds, lastCelebratedRound } = get();
         const settlement = await settleRoundTransaction(roundNumber, results);
 
@@ -195,8 +197,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         const nextRound = state.roundNumber + 1;
         set({
           roundNumber: nextRound,
-          serverPhase: 'BETTING_OPEN',
-          timeLeft: state.betTimeSeconds,
+          serverPhase: 'SHAKING',
+          timeLeft: SHAKE_TIME_SECONDS,
+          results: rollSixDice(),
           myBets: [],
           betPools: {},
           phase: 'idle',

@@ -20,12 +20,10 @@ import AdBanner from '../components/AdBanner';
 
 const HERO_HEIGHT = 172;
 
-interface ProfileScreenProps {
-  onBack?: () => void;
-  onOpenHistory?: () => void;
-}
+import { useRouter } from 'expo-router';
 
-const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onOpenHistory }) => {
+const ProfileScreen: React.FC = () => {
+  const router = useRouter();
   const { player, walletBalance, updateName } = usePlayerStore();
   const { soundEnabled, hapticEnabled, toggleSound, toggleHaptic } = useGameStore();
 
@@ -70,11 +68,9 @@ const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onOpenHistory }) 
         <AdBanner style={{ marginBottom: 2 }} />
 
         {/* Top Navigation Row */}
-        {onBack && (
-          <View style={styles.navBar}>
-            <BackButton3D onPress={onBack} label="Home" />
-          </View>
-        )}
+        <View style={styles.navBar}>
+          <BackButton3D onPress={() => router.back()} label="Home" />
+        </View>
 
         <Animated.ScrollView
           contentContainerStyle={styles.content}
@@ -158,22 +154,20 @@ const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onOpenHistory }) 
           </View>
 
           {/* Game History Navigation Card */}
-          {onOpenHistory && (
-            <TouchableOpacity
-              style={styles.historyCard}
-              onPress={onOpenHistory}
-              activeOpacity={0.82}
-            >
-              <View style={styles.settingLeft}>
-                <Icon3D emoji="📜" size={38} variant="teal" />
-                <View>
-                  <Text style={styles.settingLabel}>Game History</Text>
-                  <Text style={styles.historySub}>View your wins, bets & chip refills</Text>
-                </View>
+          <TouchableOpacity
+            style={styles.historyCard}
+            onPress={() => router.push('/history')}
+            activeOpacity={0.82}
+          >
+            <View style={styles.settingLeft}>
+              <Icon3D emoji="📜" size={38} variant="teal" />
+              <View>
+                <Text style={styles.settingLabel}>Game History</Text>
+                <Text style={styles.historySub}>View your wins, bets & chip refills</Text>
               </View>
-              <Text style={styles.chevron}>→</Text>
-            </TouchableOpacity>
-          )}
+            </View>
+            <Text style={styles.chevron}>→</Text>
+          </TouchableOpacity>
 
           {/* Game Settings */}
           <Text style={styles.sectionHeading}>GAME SETTINGS</Text>

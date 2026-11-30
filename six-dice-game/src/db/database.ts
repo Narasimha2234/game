@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 
 const DB_NAME = 'goodgudi.db';
-const CURRENT_DB_VERSION = 1;
+const CURRENT_DB_VERSION = 2;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -85,6 +85,37 @@ async function migrateDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
       );
 
       CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions(created_at DESC);
+
+      PRAGMA user_version = 1;
+    `);
+  }
+
+  if (currentVersion < 2) {
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS app_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS room_history (
+        id TEXT PRIMARY KEY,
+        room_name TEXT NOT NULL,
+        room_code TEXT NOT NULL,
+        host_name TEXT NOT NULL,
+        ended_by_host INTEGER NOT NULL DEFAULT 0,
+        rounds_played INTEGER NOT NULL DEFAULT 0,
+        my_player_id TEXT NOT NULL,
+        my_name TEXT NOT NULL,
+        my_is_host INTEGER NOT NULL DEFAULT 0,
+        my_total_won REAL NOT NULL DEFAULT 0,
+        my_total_lost REAL NOT NULL DEFAULT 0,
+        my_final_wallet REAL NOT NULL DEFAULT 0,
+        host_final_wallet REAL NOT NULL DEFAULT 0,
+        standings_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_room_history_created_at ON room_history(created_at DESC);
 
       PRAGMA user_version = ${CURRENT_DB_VERSION};
     `);
